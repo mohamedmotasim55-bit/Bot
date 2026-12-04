@@ -9,8 +9,7 @@ jobs:
     steps:
     - name: Install Tailscale
       run: |
-        Invoke-WebRequest -Uri "https://tailscale.com" -OutFile "tailscale.exe"
-        Start-Process -FilePath ".\tailscale.exe" -ArgumentList "/quiet" -Wait
+        choco install tailscale -y
         & "C:\Program Files\Tailscale\tailscale.exe" up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-win
 
     - name: Enable RDP and Create User
