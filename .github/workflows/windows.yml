@@ -1,0 +1,25 @@
+name: Windows RDP
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+    - name: Install Tailscale
+      run: |
+        Invoke-WebRequest -Uri "https://tailscale.com" -OutFile "tailscale.exe"
+        Start-Process -FilePath ".\tailscale.exe" -ArgumentList "/quiet" -Wait
+        & "C:\Program Files\Tailscale\tailscale.exe" up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-win
+
+    - name: Enable RDP and Create User
+      run: |
+        net user runneradmin "Pass@12345"
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+    - name: Keep Alive
+      run: |
+        Start-Sleep -Seconds 21000
+        
