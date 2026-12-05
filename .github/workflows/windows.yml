@@ -1,4 +1,4 @@
-name: Autonomous Quant Institution Board
+name: Curriculum Real-Tick Quant Institution
 
 on:
   push:
@@ -12,15 +12,15 @@ permissions:
   contents: write
 
 jobs:
-  institution-board:
+  curriculum-evolution:
     runs-on: windows-latest
-    timeout-minutes: 340
+    timeout-minutes: 350
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup MT5 Environment
+      - name: Setup MT5 Real-Tick Environment
         run: |
           Invoke-WebRequest -Uri "https://mql5.com" -OutFile "mt5setup.exe"
           Start-Process -FilePath ".\mt5setup.exe" -ArgumentList "/auto" -Wait
@@ -28,15 +28,30 @@ jobs:
           Copy-Item -Path "\$mt5Path\*" -Destination "C:\MT5" -Recurse -Force
           New-Item -ItemType Directory -Force -Path "C:\MT5\MQL5\Experts"
           if (-not (Test-Path "Best_GoldHFT.mq5")) { Copy-Item "GoldHFT.mq5" "Best_GoldHFT.mq5" }
-          if (-not (Test-Path "history_log.txt")) { Set-Content "history_log.txt" "=== QUANT INSTITUTION MASTER LOG ===" }
+          if (-not (Test-Path "difficulty_level.txt")) { Set-Content "difficulty_level.txt" "1" }
+          if (-not (Test-Path "best_profit.txt")) { Set-Content "best_profit.txt" "15.0" }
+          if (-not (Test-Path "history_log.txt")) { Set-Content "history_log.txt" "=== CURRICULUM REAL-TICK INSTITUTION LOG ===" }
 
-      - name: Run Multi-Agent Analytical Board
+      - name: Run Adaptive Difficulty & Creative Evolution Loop
         env:
           GROQ_KEY: \${{ secrets.GROQ_API_KEY }}
           MT5_LOGIN: \${{ secrets.MT5_LOGIN }}
           MT5_PASSWORD: \${{ secrets.MT5_PASSWORD }}
           MT5_SERVER: \${{ secrets.MT5_SERVER }}
         run: |
+          git config --global user.name "Curriculum Quant AI"
+          git config --global user.email "curriculum@quant-institution.local"
+
+          # مصفوفة الأشهر ومستويات الصعوبة المتدرجة
+          \$levels = @{
+            1 = @{ From = "2026.07.01"; To = "2026.08.01"; Spread = "20"; Latency = "10"; TargetProfit = 30.0; Desc = "Level 1: July 2026 Real Ticks (Moderate Volatility, 20pt Spread)" }
+            2 = @{ From = "2026.08.01"; To = "2026.09.01"; Spread = "25"; Latency = "25"; TargetProfit = 50.0; Desc = "Level 2: August 2026 Real Ticks (Choppy Range & False Breakouts, 25pt Spread)" }
+            3 = @{ From = "2026.09.01"; To = "2026.10.01"; Spread = "30"; Latency = "40"; TargetProfit = 80.0; Desc = "Level 3: September 2026 Real Ticks (Violent Momentum Trends, 30pt Spread)" }
+            4 = @{ From = "2026.10.01"; To = "2026.11.01"; Spread = "35"; Latency = "60"; TargetProfit = 120.0; Desc = "Level 4: October 2026 Real Ticks (Extreme News Spikes & Slippage, 35pt Spread)" }
+            5 = @{ From = "2026.11.01"; To = "2026.12.01"; Spread = "40"; Latency = "80"; TargetProfit = 200.0; Desc = "Level 5: November 2026 Real Ticks (High-Frequency Reversals, 40pt Spread)" }
+            6 = @{ From = "2026.07.01"; To = "2026.12.01"; Spread = "45"; Latency = "100"; TargetProfit = 500.0; Desc = "Level 6 (FINAL BOSS): Full 5-Month Real-Tick Gauntlet (45pt Spread, 100ms Delay)" }
+          }
+
           function Call-Groq(sysPrompt, userPrompt, \(temp) {\)body = @{
               model = "llama-3.3-70b-versatile"
               temperature = \$temp
@@ -50,59 +65,86 @@ jobs:
             return \$res.choices[0].message.content
           }
 
-          for (\$i=1; i -le 10; i++) {
-            Write-Host "=== Cycle: \$i ==="
+          for (\$i=1; i -le 40; i++) {
+            \$lvlNum = [int](Get-Content "difficulty_level.txt" -Raw)
+            if (\$lvlNum -gt 6) { \$lvlNum = 6 }
+            \$cfg = \$levels[\$lvlNum]
+            \$bestProfit = [double](Get-Content "best_profit.txt" -Raw)
+
+            Write-Host "=========================================================="
+            Write-Host "دورة #\$i | المستوى الحالي: \$(\$cfg.Desc)"
+            Write-Host "=========================================================="
+
             Copy-Item -Path "GoldHFT.mq5" -Destination "C:\MT5\MQL5\Experts\GoldHFT.mq5" -Force
             Start-Process -FilePath "C:\MT5\metaeditor64.exe" -ArgumentList "/compile:`"C:\MT5\MQL5\Experts\GoldHFT.mq5`" /log" -Wait
             
             \$log = Get-Content "C:\MT5\MQL5\Experts\GoldHFT.log" -Raw -ErrorAction SilentlyContinue
             \$code = Get-Content "GoldHFT.mq5" -Raw
+            \$bestCode = Get-Content "Best_GoldHFT.mq5" -Raw
 
             if (\$log -match "0 errors") {
               if (Test-Path "C:\MT5\report.htm") { Remove-Item "C:\MT5\report.htm" -Force }
               \$iniContent = Get-Content "tester.ini" -Raw
               \$iniContent = \(iniContent -replace "MT5_LOGIN_PLACEHOLDER", \)env:MT5_LOGIN
               iniContent = iniContent -replace "MT5_PASSWORD_PLACEHOLDER", \(env:MT5_PASSWORD\)iniContent = \(iniContent -replace "MT5_SERVER_PLACEHOLDER", \)env:MT5_SERVER
+              \$iniContent = \(iniContent -replace "FROM_DATE_PLACEHOLDER", \)cfg.From
+              \$iniContent = \(iniContent -replace "TO_DATE_PLACEHOLDER", \)cfg.To
+              \$iniContent = \(iniContent -replace "SPREAD_PLACEHOLDER", \)cfg.Spread
+              \$iniContent = \(iniContent -replace "LATENCY_PLACEHOLDER", \)cfg.Latency
               Set-Content -Path "C:\MT5\tester.ini" -Value \$iniContent -Encoding ASCII
 
               Start-Process -FilePath "C:\MT5\terminal64.exe" -ArgumentList "/portable /config:`"C:\MT5\tester.ini`"" -Wait
               
               \$report = Get-Content "C:\MT5\report.htm" -Raw -ErrorAction SilentlyContinue
               cleanReport = (report -replace '<[^>]+>', ' ') -replace '\s+', ' '
-              if (\$cleanReport.Length -gt 4500) { cleanReport = cleanReport.Substring(0, 4500) }
               
-              Add-Content "history_log.txt" "`n================ Cycle $i ================`n\$cleanReport"
-
-              if (\$cleanReport -match "Total Trades\s*0" -or [string]::IsNullOrWhiteSpace(\(cleanReport)) {\)analysis = "CRITICAL FAILURE: 0 trades executed! Scrap the current entry logic completely and build an ultra-aggressive tick-scalping engine that fires immediately on micro-momentum."
-              } else {
-                Copy-Item "GoldHFT.mq5" "Best_GoldHFT.mq5" -Force
-                \$analystSys = "You are the Chief Quantitative Analyst of an elite HFT Gold trading institution. Mission: turn 10 USD into 100+ USD in hours via 300-500 ultra-fast XAUUSD scalping trades/day across all market regimes (chop, momentum spikes, news breakouts) with 80%+ win rate."
-                \$analystUser = "Deeply dissect this backtest report (Balance, Net Profit, Drawdown, Win Rate, Total Trades) and current MQL5 code. Design a radical, unconstrained architectural upgrade. Report: \(cleanReport \vert{} Code:\)code"
-                \$analysis = Call-Groq analystSys analystUser 0.8
+              \$currentProfit = -999999.0
+              if (\$cleanReport -match "Total Net Profit\s*([-\d\.,]+)") {
+                \$currentProfit = [double]($matches[1] -replace ',', '')
               }
 
-              \$archSys = "You are a Master MQL5 Architect with 100% UNRESTRICTED FREEDOM. Completely delete, replace, merge, and invent multi-regime trading systems (Tick Velocity Scalping, Liquidity Sweep Reversals, Volatility Breakout Engines, News Spike Catchers, Dynamic Aggressive Compounding from 10 USD). Output ONLY valid, raw, bug-free MQL5 code (#property strict) with IndicatorRelease(). NO markdown backticks, NO explanations."
-              \$archUser = "Implement the Chief Analyst's blueprint into a complete, ultra-fast XAUUSD MQL5 Expert Advisor. Blueprint: \(analysis \vert{} Previous Code:\)code"
-              \$newCode = Call-Groq archSys archUser 0.85
+              if (\$cleanReport.Length -gt 3500) { cleanReport = cleanReport.Substring(0, 3500) }
+              Add-Content "history_log.txt" "`n[Cycle \$i | Level \$lvlNum | Net Profit: \(currentProfit]\)cleanReport"
+
+              if (\$cleanReport -match "Total Trades\s*0" -or [string]::IsNullOrWhiteSpace(cleanReport)) {
+                Write-Host "0 صفقات! إجبار المجلس على ابتكار آلية دخول حقيقية..."
+                \$directive = "CRITICAL: 0 trades on real ticks! Invent a completely new, ultra-responsive tick-level entry mechanism that fires immediately on Gold micro-movements."
+                \$baseCode = \$bestCode
+              } elseif (\$currentProfit -ge \$cfg.TargetProfit -and \$lvlNum -lt 6) {
+                \$nextLvl = \$lvlNum + 1
+                Set-Content "difficulty_level.txt" "\$nextLvl"
+                Set-Content "best_profit.txt" "15.0"
+                Copy-Item "GoldHFT.mq5" "Best_GoldHFT.mq5" -Force
+                Write-Host "ترقية! اجتاز البوت الشهر بنجاح باهر ($currentProfit USD)! الانتقال للمستوى الأصعب رقم $nextLvl..."
+                \$directive = "PROMOTED TO HARDER REGIME: Your bot crushed \$(\$cfg.Desc) with \$currentProfit USD! Now we are increasing difficulty to \$(\$levels[\$nextLvl].Desc). Invent advanced protective filters, multi-system entries, and adaptive position sizing to conquer this harder month!"
+                \$baseCode = \$code
+              } elseif (\$currentProfit -gt \$bestProfit) {
+                Set-Content "best_profit.txt" "\$currentProfit"
+                Copy-Item "GoldHFT.mq5" "Best_GoldHFT.mq5" -Force
+                Write-Host "رقم قياسي جديد في هذا المستوى: \$currentProfit USD!"
+                \$directive = "NEW RECORD IN THIS MONTH (\$currentProfit USD)! Push creativity even further: invent hybrid profit-extraction engines (liquidity sweeps, order-flow imbalance, volatility compression breakouts) to hit target \$(\$cfg.TargetProfit) USD from a 10 USD deposit."
+                \$baseCode = \$code
+              } else {
+                Write-Host "لم يتجاوز الرقم القياسي (\$currentProfit vs \$bestProfit). التراجع لأفضل نسخة والابتكار الحر..."
+                \$directive = "This attempt scored \$currentProfit USD under \$(\$cfg.Desc). Revert to the best code and exercise 100% CREATIVE FREEDOM to invent brand new entry systems, custom mathematical oscillators, or multi-strategy ensembles to beat the harsh spread and latency."
+                \$baseCode = \$bestCode
+              }
+
+              \$boardSys = "You are an UNCONSTRAINED Creative Quant Institution & Master MQL5 Architect. You have 100% ABSOLUTE CREATIVE FREEDOM to invent brand new trading concepts, custom price-action math, tick-velocity scalpers, news-spike harvesters, and dynamic compounding from a fixed 10 USD deposit. No templates, no limits. Output ONLY valid, raw, bug-free MQL5 code (#property strict) with IndicatorRelease(). NO markdown backticks, NO explanations."
+              \$boardUser = "ENVIRONMENT: \((\$cfg.Desc) \vert{} DIRECTIVE:\)directive | REAL-TICK REPORT: \(cleanReport \vert{} BASE CODE:\)baseCode"
+              \$newCode = Call-Groq \$boardSys \$boardUser 0.95
 
             } else {
-              \$fixSys = "You are an MQL5 compiler repair engine. Fix all errors and return ONLY raw, valid MQL5 code without markdown backticks or text."
+              Write-Host "إصلاح فوري لأخطاء الترجمة..."
+              \$fixSys = "Fix MQL5 compiler errors. Return ONLY raw valid MQL5 code without markdown or text."
               \$fixUser = "Errors: \(log \vert{} Code:\)code"
-              \$newCode = Call-Groq fixSys fixUser 0.2
+              \$newCode = Call-Groq \$fixSys \$fixUser 0.2
             }
 
-            newCode = newCode -replace '```mql5|```cpp|```', ''
-            if ($newCode.Length -gt 200) {
-              Set-Content -Path "GoldHFT.mq5" -Value $newCode.Trim() -Encoding UTF8
+            \$newCode = \$newCode -replace '```mql5|```cpp|```', ''
+            if (\$newCode.Length -gt 200) {
+              Set-Content -Path "GoldHFT.mq5" -Value \$newCode.Trim() -Encoding UTF8
             }
-            Start-Sleep -Seconds 15
-          }
 
-      - name: Save Institution Progress
-        run: |
-          git config --global user.name "Quant Institution Board"
-          git config --global user.email "board@quant-institution.local"
-          git add GoldHFT.mq5 Best_GoldHFT.mq5 history_log.txt
-          git commit -m "Multi-Agent Board Evolution Cycle [Automated]" || exit 0
-          git push
-          
+            if (\$i % 5 -eq 0) {
+            
