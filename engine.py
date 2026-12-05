@@ -38,6 +38,13 @@ def read_auto(p):
     raw = open(p, "rb").read()
     return raw.decode("utf-16" if b"\x00" in raw else "utf-8", errors="ignore")
 
+def print_mt5_logs():
+    for folder in [r"C:\MT5\logs", r"C:\MT5\Tester\logs"]:
+        logs = sorted(glob.glob(os.path.join(folder, "*.log")))
+        if logs:
+            txt = read_auto(logs[-1])
+            print(f"--- {os.path.basename(folder)} ---\n" + txt[-1000:], flush=True)
+
 def compile_box():
     mq, lg = os.path.join(EXP, "GoldHFT.mq5"), os.path.join(EXP, "GoldHFT.log")
     for a in range(3):
@@ -74,35 +81,41 @@ def main():
         5:("2026.09.01","2026.12.01","40","80","Lvl5 3-Months 40pt"),
         6:("2026.08.01","2026.12.01","45","100","Lvl6 4-Months 45pt")
     }
+    symbols = ["XAUUSD", "GOLD", "XAUUSDm", "XAUUSD.a", "XAUUSD.r", "XAUUSD.i"]
+    sym_idx = 0
     t0, i = time.time(), 0
     while (time.time() - t0) < 19800:
         i += 1
         lvl = min(6, int(open("difficulty_level.txt").read().strip()))
         f_dt, t_dt, sp, lat, desc = lvls[lvl]
         bp, bs, wins = float(open("best_profit.txt").read().strip()), float(open("best_score.txt").read().strip()), int(open("wins_in_lvl.txt").read().strip())
-        print(f"=== Cycle {i} ({round((time.time()-t0)/60,1)}/330m) | {desc} | Best:{bp} USD ===", flush=True)
+        cur_sym = symbols[sym_idx % len(symbols)]
+        print(f"=== Cycle {i} | Sym:{cur_sym} | {desc} | Best:{bp} USD ===", flush=True)
         if not compile_box(): continue
         if not os.path.exists("Best_GoldHFT.ex5"): save_best(lvl, bp, 0, 0.0, 0.0, "Baseline")
         rp = r"C:\MT5\report.htm"
         if os.path.exists(rp): os.remove(rp)
         ini = open("tester.ini", encoding="utf-8").read()
+        ini = re.sub(r"Symbol=.*", f"Symbol={cur_sym}", ini)
         for k, v in [("MT5_LOGIN_PLACEHOLDER",os.environ["MT5_LOGIN"].strip()),("MT5_PASSWORD_PLACEHOLDER",os.environ["MT5_PASSWORD"].strip()),("MT5_SERVER_PLACEHOLDER",os.environ["MT5_SERVER"].strip()),("FROM_DATE_PLACEHOLDER",f_dt),("TO_DATE_PLACEHOLDER",t_dt),("SPREAD_PLACEHOLDER",sp),("LATENCY_PLACEHOLDER",lat)]: ini = ini.replace(k, v)
         open(r"C:\MT5\tester.ini", "w", encoding="ascii").write(ini)
         subprocess.run([MT5, "/portable", r"/config:C:\MT5\tester.ini"])
         if not os.path.exists(rp):
-            print("Report missing! Check MT5_LOGIN/PASSWORD/SERVER or Symbol XAUUSD.", flush=True)
-            time.sleep(15); continue
+            print(f"No report for {cur_sym}! Checking MT5 logs & trying next symbol...", flush=True)
+            print_mt5_logs()
+            sym_idx += 1
+            time.sleep(5); continue
         rep = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", read_auto(rp)))
         mp = re.search(r"Total Net Profit\s*([-\d\.,]+)", rep); prof = float(mp.group(1).replace(",", "")) if mp else 0.0
         mt = re.search(r"Total Trades\s*(\d+)", rep); tr = int(mt.group(1)) if mt else 0
         mw = re.search(r"Profit Trades[^\(]*\(([\d\.]+)%", rep); wr = float(mw.group(1)) if mw else 0.0
         md = re.search(r"Drawdown[^\(]*\(([\d\.]+)%", rep); dd = float(md.group(1)) if md else 50.0
         sc = prof if (tr == 0 or prof <= 0) else (prof * (wr / 100.0) * (min(tr, 1000) / 50.0)) / max(dd, 3.0)
-        print(f"REAL RESULT -> Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(sc,2)}", flush=True)
+        print(f"REAL RESULT ({cur_sym}) -> Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(sc,2)}", flush=True)
         open("history_log.txt", "a", encoding="utf-8").write(f"\n[C{i}|L{lvl}|P:{prof}|T:{tr}|W:{wr}%|DD:{dd}%|S:{round(sc,2)}] {rep[:1500]}\n")
         lessons, cd, bc = open("lessons_learned.txt", encoding="utf-8").read()[-1200:], open("GoldHFT.mq5", encoding="utf-8", errors="ignore").read(), open("Best_GoldHFT.mq5", encoding="utf-8", errors="ignore").read()
         if tr == 0:
-            plan, base = "0 trades! Build 4 fast XAUUSD M1 entry engines compounding from 10 USD.", bc
+            plan, base = f"0 trades on {cur_sym}! Build 4 fast M1 entry engines compounding from 10 USD.", bc
         else:
             st = "NEW_RECORD" if (prof > bp and sc > bs) else "FAILED"
             an = groq("Elite Gold Quant Analyst. Push net profit infinitely higher from 10 USD deposit. End with LESSON: + 1 sentence.", f"Status:{st} | Env:{desc} | Profit:{prof} USD (Best:{bp}) | Trades:{tr} | WR:{wr}% | DD:{dd}%\nLessons:\n{lessons}\nReport:{rep[:1000]}", 0.75)
@@ -119,7 +132,7 @@ def main():
                     print(f"ESCALATING -> Level {lvl}!", flush=True)
             else: base = bc
         time.sleep(20)
-        nc = re.sub(r"```mql5|```cpp|```", "", groq("Master MQL5 Architect. 100% FREEDOM to invent multi-regime XAUUSD strategies compounding from 10 USD. Keep code concise (<140 lines), valid MQL5 (#property strict) with IndicatorRelease(). Output ONLY raw code.", f"LESSONS:\n{lessons}\nPLAN:\n{plan[:900]}\nCODE:\n{base}", 0.9)).strip()
+        nc = re.sub(r"```mql5|```cpp|```", "", groq("Master MQL5 Architect. 100% FREEDOM to invent multi-regime Gold strategies compounding from 10 USD. Keep code concise (<140 lines), valid MQL5 (#property strict) with IndicatorRelease(). Output ONLY raw code.", f"LESSONS:\n{lessons}\nPLAN:\n{plan[:900]}\nCODE:\n{base}", 0.9)).strip()
         if len(nc) > 250: open("GoldHFT.mq5", "w", encoding="utf-8").write(nc); print("Upgraded GoldHFT.mq5!", flush=True)
         if i % 3 == 0: push_git(f"Cycle {i} [Lvl {lvl} | Best: {bp} USD]")
         time.sleep(20)
@@ -127,4 +140,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-     
+ 
