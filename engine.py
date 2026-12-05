@@ -44,7 +44,7 @@ def main_loop():
         if best_profit >= TARGET_PROFIT:
             print(f"[GOAL REACHED] ${best_profit} USD. Stopping the loop.")
             push_git(f"FINAL GOAL REACHED: {best_profit} USD")
-            break # يتوقف فقط إذا وصل للهدف
+            break 
             
         print(f"\n=== Cycle {cycle} | Best Profit: {best_profit} USD | Target: {TARGET_PROFIT} USD ===")
         
