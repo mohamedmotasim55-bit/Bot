@@ -8,7 +8,6 @@ METAEDITOR_PATH = r'C:\MT5\metaeditor64.exe'
 EXPERTS_DIR = r'C:\MT5\MQL5\Experts'
 
 def compile_ea(mq5_file_name):
-    """يقوم بترجمة البوت باستخدام MetaEditor ويعيد True إذا نجح"""
     mq5_path = os.path.join(EXPERTS_DIR, mq5_file_name)
     log_path = os.path.join(EXPERTS_DIR, mq5_file_name.replace('.mq5', '.log'))
     
@@ -27,7 +26,6 @@ def compile_ea(mq5_file_name):
     return False, "No log generated"
 
 def read_report(report_path):
-    """يقرأ تقرير HTML الخاص بالباك تست ويستخرج الأرقام"""
     if not os.path.exists(report_path):
         return None
     
@@ -50,7 +48,6 @@ def read_report(report_path):
     return {"profit": prof, "trades": tr, "win_rate": wr, "drawdown": dd, "raw_text": text[:3000]}
 
 def run_backtest(ini_file, report_file):
-    """يشغل الباك تست على MT5"""
     if os.path.exists(report_file):
         os.remove(report_file)
     
