@@ -1,216 +1,215 @@
-//+------------------------------------------------------------------+
-//|                                                  GoldHFT.mq5     |
-//+------------------------------------------------------------------+
 #property strict
 
-input double StartBalance = 1000.0;
-input double TargetProfit = 150.0;
-input int    MaxTrades    = 5;
-input int    SL_Points    = 50;
-input int    TP_Points    = 300;
-input int    TrailStart   = 20;
-input int    TrailDist    = 10;
-input int    SpreadLimit  = 35;
+//--- Global settings
+const double INITIAL_DEPOSIT = 10.0;
+input int    MaxSpreadPoints = 35;
+input double RiskPerTradePct = 15.0;
+input int    MaxConcurrent   = 3;
 
-#define MAGIC 20231027
+//--- Magic number, deviation and filling type
+#define EXPERT_MAGIC   999888
+#define MAX_DEVIATION  10
+#define FILLING_TYPE   ORDER_FILLING_IOC
 
-ENUM_ORDER_TYPE_FILLING FillTypeSet = ORDER_FILLING_FOK;
+enum ENUM_MARKET_REGIME { REGIME_TREND, REGIME_RANGE, REGIME_VOLATILE, REGIME_DEAD };
 
+double lastTickPrice = 0;
+ulong  lastTickTime  = 0;
+int    tickVelocity  = 0;
+
+//+------------------------------------------------------------------+
+//| Expert initialization function                                   |
+//+------------------------------------------------------------------+
 int OnInit()
 {
-   // Set filling type dynamically per symbol requirements
-   long fillingMode = SymbolInfoInteger(_Symbol, SYMBOL_FILLING_MODE);
-   if((fillingMode & SYMBOL_FILLING_FOK) != 0)
-      FillTypeSet = ORDER_FILLING_FOK;
-   else if((fillingMode & SYMBOL_FILLING_IOC) != 0)
-      FillTypeSet = ORDER_FILLING_IOC;
-   else
-      FillTypeSet = ORDER_FILLING_RETURN;
-
-   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
-      Alert("Trade not allowed");
-   
    return(INIT_SUCCEEDED);
 }
 
-void OnDeinit(const int reason)
+//+------------------------------------------------------------------+
+//| Market regime detection                                          |
+//+------------------------------------------------------------------+
+ENUM_MARKET_REGIME DetectMarketRegime()
 {
-   // No indicators to release in this version
+   double atr[];
+   ArraySetAsSeries(atr,true);
+   int hATR=iATR(_Symbol,PERIOD_M1,14);
+   if(CopyBuffer(hATR,0,0,3,atr)<3){ IndicatorRelease(hATR); return(REGIME_DEAD); }
+   IndicatorRelease(hATR);
+
+   double spread=SymbolInfoInteger(_Symbol,SYMBOL_SPREAD);
+   if(spread>MaxSpreadPoints) return(REGIME_DEAD);
+
+   if(atr[0]>atr[1]*1.35) return(REGIME_VOLATILE);
+   if(MathAbs(atr[0]-atr[2])>_Point*50) return(REGIME_TREND);
+   return(REGIME_RANGE);
 }
 
-// Aggressive Compounding: Risk based on current equity vs initial
-double GetLot()
+//+------------------------------------------------------------------+
+//| Lot calculation with compounding                                 |
+//+------------------------------------------------------------------+
+double CalculateCompoundingLot(int slPoints)
 {
-   double balance = AccountInfoDouble(ACCOUNT_EQUITY);
-   double tickVal = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
-   double tickSize= SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   if(tickVal==0 || tickSize==0) return(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN));
-   
-   // Compounding factor: increases risk as profit accumulates towards target
-   double profitPct = (balance - StartBalance) / StartBalance;
-   double riskMultiplier = 1.0 + (profitPct * 5.0); // Aggressive curve
-   if(riskMultiplier < 1.0) riskMultiplier = 1.0;
-   if(riskMultiplier > 10.0) riskMultiplier = 10.0; // Cap at 10x initial risk
+   double balance=AccountInfoDouble(ACCOUNT_BALANCE);
+   double equity =AccountInfoDouble(ACCOUNT_EQUITY);
+   double base   =MathMin(balance,equity);
 
-   double riskAmt = balance * 0.01 * riskMultiplier; // 1% base risk scaled
-   double slValue = SL_Points * tickSize;
-   double lot = riskAmt / (slValue / tickVal);
-   
-   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   double step   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
-   
-   lot = MathFloor(lot/step)*step;
-   return(MathMax(minLot, MathMin(maxLot, lot)));
+   double tickVal=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_VALUE);
+   if(tickVal<=0 || slPoints<=0) return(0.01);
+
+   double riskMoney=base*(RiskPerTradePct/100.0);
+   double lot=riskMoney/(slPoints*tickVal);
+
+   double minLot  =SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   double maxLot  =SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX);
+   double stepLot =SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+
+   lot=MathFloor(lot/stepLot)*stepLot;
+   return(MathMax(minLot,MathMin(maxLot,NormalizeDouble(lot,2))));
 }
 
-void TrailingAll()
+//+------------------------------------------------------------------+
+//| Send market order (Buy)                                          |
+//+------------------------------------------------------------------+
+bool SendBuy(double lot,double price,double sl,double tp,string comment)
 {
-   for(int i=PositionsTotal()-1; i>=0; i--)
-   {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket==0 || PositionGetInteger(POSITION_MAGIC)!=MAGIC) continue;
-      double op = PositionGetDouble(POSITION_PRICE_OPEN);
-      double sl = PositionGetDouble(POSITION_SL);
-      long type = PositionGetInteger(POSITION_TYPE);
-      double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-      bool modify = false;
-      double newSL = 0;
-      
-      if(type==POSITION_TYPE_BUY)
-      {
-         if(bid - op > TrailStart*_Point)
-         {
-            newSL = bid - TrailDist*_Point;
-            if(sl==0 || newSL > sl + _Point) modify = true;
-         }
-      }
-      else if(type==POSITION_TYPE_SELL)
-      {
-         if(op - ask > TrailStart*_Point)
-         {
-            newSL = ask + TrailDist*_Point;
-            if(sl==0 || newSL < sl - _Point) modify = true;
-         }
-      }
-      
-      if(modify)
-      {
-         MqlTradeRequest req; ZeroMemory(req);
-         MqlTradeResult res; ZeroMemory(res);
-         req.action = TRADE_ACTION_SLTP;
-         req.position = ticket;
-         req.sl = newSL;
-         req.tp = PositionGetDouble(POSITION_TP);
-         req.symbol = _Symbol;
-         req.type_filling = FillTypeSet;
-         OrderSend(req, res);
-      }
-   }
+   MqlTradeRequest request;
+   MqlTradeResult  result;
+   ZeroMemory(request);
+   request.action   =TRADE_ACTION_DEAL;
+   request.symbol   =_Symbol;
+   request.volume   =lot;
+   request.type     =ORDER_TYPE_BUY;
+   request.price    =price;
+   request.sl       =sl;
+   request.tp       =tp;
+   request.deviation=MAX_DEVIATION;
+   request.magic    =EXPERT_MAGIC;
+   request.comment  =comment;
+   request.type_filling=FILLING_TYPE;
+   return(OrderSend(request,result));
 }
 
+//+------------------------------------------------------------------+
+//| Send market order (Sell)                                         |
+//+------------------------------------------------------------------+
+bool SendSell(double lot,double price,double sl,double tp,string comment)
+{
+   MqlTradeRequest request;
+   MqlTradeResult  result;
+   ZeroMemory(request);
+   request.action   =TRADE_ACTION_DEAL;
+   request.symbol   =_Symbol;
+   request.volume   =lot;
+   request.type     =ORDER_TYPE_SELL;
+   request.price    =price;
+   request.sl       =sl;
+   request.tp       =tp;
+   request.deviation=MAX_DEVIATION;
+   request.magic    =EXPERT_MAGIC;
+   request.comment  =comment;
+   request.type_filling=FILLING_TYPE;
+   return(OrderSend(request,result));
+}
+
+//+------------------------------------------------------------------+
+//| Modify position SL/TP                                            |
+//+------------------------------------------------------------------+
+bool ModifyPosition(ulong ticket,double newSL,double newTP)
+{
+   MqlTradeRequest request;
+   MqlTradeResult  result;
+   ZeroMemory(request);
+   request.action =TRADE_ACTION_SLTP;
+   request.position=ticket;
+   request.sl      =newSL;
+   request.tp      =newTP;
+   request.magic   =EXPERT_MAGIC;
+   return(OrderSend(request,result));
+}
+
+//+------------------------------------------------------------------+
+//| Tick handler                                                     |
+//+------------------------------------------------------------------+
 void OnTick()
 {
-   TrailingAll();
-   
-   if(PositionsTotal() >= MaxTrades) return;
-   if(SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > SpreadLimit) return;
-   
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   double lot = GetLot();
-   if(lot==0) return;
-   
-   // Buffers for Indicators
-   double ma[]; ArraySetAsSeries(ma,true);
-   double atr[]; ArraySetAsSeries(atr,true);
-   double rsi[]; ArraySetAsSeries(rsi,true);
-   
-   int hMA = iMA(_Symbol, PERIOD_M1, 5, 0, MODE_EMA, PRICE_CLOSE);
-   int hATR = iATR(_Symbol, PERIOD_M1, 14);
-   int hRSI = iRSI(_Symbol, PERIOD_M1, 7, PRICE_CLOSE);
-   
-   if(CopyBuffer(hMA,0,0,3,ma)<3) return;
-   if(CopyBuffer(hATR,0,0,1,atr)<1) return;
-   if(CopyBuffer(hRSI,0,0,1,rsi)<1) return;
-   
-   IndicatorRelease(hMA);
-   IndicatorRelease(hATR);
+   double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+   double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+   ulong  now=GetTickCount64();
+
+   if(now-lastTickTime<1000) tickVelocity++;
+   else { tickVelocity=1; lastTickTime=now; }
+
+   ManageTrailingAndBreakeven(ask,bid);
+
+   if(PositionsTotal()>=MaxConcurrent) return;
+
+   ENUM_MARKET_REGIME regime=DetectMarketRegime();
+   if(regime==REGIME_DEAD) return;
+
+   double emaFast[],emaSlow[],rsi[];
+   ArraySetAsSeries(emaFast,true);
+   ArraySetAsSeries(emaSlow,true);
+   ArraySetAsSeries(rsi,true);
+
+   int hFast=iMA(_Symbol,PERIOD_M1,3,0,MODE_EMA,PRICE_CLOSE);
+   int hSlow=iMA(_Symbol,PERIOD_M1,8,0,MODE_EMA,PRICE_CLOSE);
+   int hRSI =iRSI(_Symbol,PERIOD_M1,5,PRICE_CLOSE);
+
+   CopyBuffer(hFast,0,0,2,emaFast);
+   CopyBuffer(hSlow,0,0,2,emaSlow);
+   CopyBuffer(hRSI ,0,0,2,rsi);
+
+   IndicatorRelease(hFast);
+   IndicatorRelease(hSlow);
    IndicatorRelease(hRSI);
-   
-   bool buySignal = false, sellSignal = false;
-   int slPts = SL_Points;
-   int tpPts = TP_Points;
-   
-   // 1. Trend Engine
-   if(ma[0]>ma[1] && ma[1]>ma[2]) buySignal = true;
-   else if(ma[0]<ma[1] && ma[1]<ma[2]) sellSignal = true;
-   
-   // 2. Range Engine (Rebound from extremes)
-   if(!buySignal && !sellSignal)
+
+   int sl=80;
+   int tp=120;
+   double lot=CalculateCompoundingLot(sl);
+
+   if(regime==REGIME_TREND || regime==REGIME_VOLATILE)
    {
-      if(rsi[0] < 20) buySignal = true;
-      else if(rsi[0] > 80) sellSignal = true;
+      if(emaFast[0]>emaSlow[0] && emaFast[1]<=emaSlow[1] && tickVelocity>=3 && rsi[0]<75)
+         SendBuy(lot,ask,ask-sl*_Point,ask+tp*_Point,"Inst_Trend_Buy");
+      else if(emaFast[0]<emaSlow[0] && emaFast[1]>=emaSlow[1] && tickVelocity>=3 && rsi[0]>25)
+         SendSell(lot,bid,bid+sl*_Point,bid-tp*_Point,"Inst_Trend_Sell");
    }
-   
-   // 3. Breakout Engine (High Volatility)
-   if(!buySignal && !sellSignal)
+   else if(regime==REGIME_RANGE)
    {
-      if(ask > (ma[2] + atr[2])) buySignal = true;
-      else if(bid < (ma[2] - atr[2])) sellSignal = true;
+      if(rsi[0]<20 && ask>lastTickPrice)
+         SendBuy(lot,ask,ask-sl*_Point,ask+tp*_Point,"Inst_Rev_Buy");
+      else if(rsi[0]>80 && bid<lastTickPrice)
+         SendSell(lot,bid,bid+sl*_Point,bid-tp*_Point,"Inst_Rev_Sell");
    }
-   
-   // 4. Liquidity Sweep (Wick rejection)
-   if(!buySignal && !sellSignal)
+
+   lastTickPrice=(ask+bid)/2.0;
+}
+
+//+------------------------------------------------------------------+
+//| Trailing stop & breakeven management                             |
+//+------------------------------------------------------------------+
+void ManageTrailingAndBreakeven(double ask,double bid)
+{
+   for(int i=PositionsTotal()-1;i>=0;i--)
    {
-      double lowPrev = iLow(_Symbol, PERIOD_M1, 1);
-      double highPrev = iHigh(_Symbol, PERIOD_M1, 1);
-      if(ask > highPrev) buySignal = true;
-      if(bid < lowPrev) sellSignal = true;
-   }
-   
-   // 5. News Spike (High Velocity)
-   if(!buySignal && !sellSignal)
-   {
-      double chg = ask - iClose(_Symbol, PERIOD_M1, 1);
-      if(MathAbs(chg) > atr[0]*2.0)
+      ulong ticket=PositionGetTicket(i);
+      if(PositionSelectByTicket(ticket))
       {
-         if(chg>0) buySignal = true;
-         else sellSignal = true;
+         double openPrice=PositionGetDouble(POSITION_PRICE_OPEN);
+         double sl        =PositionGetDouble(POSITION_SL);
+         double tp        =PositionGetDouble(POSITION_TP);
+         long   type      =PositionGetInteger(POSITION_TYPE);
+
+         if(type==POSITION_TYPE_BUY && (bid-openPrice)>35*_Point)
+         {
+            double newSL=NormalizeDouble(bid-20*_Point,_Digits);
+            if(newSL>sl) ModifyPosition(ticket,newSL,tp);
+         }
+         else if(type==POSITION_TYPE_SELL && (openPrice-ask)>35*_Point)
+         {
+            double newSL=NormalizeDouble(ask+20*_Point,_Digits);
+            if(newSL<sl || sl==0) ModifyPosition(ticket,newSL,tp);
+         }
       }
-   }
-   
-   if(buySignal)
-   {
-      MqlTradeRequest req; ZeroMemory(req);
-      MqlTradeResult res; ZeroMemory(res);
-      req.action = TRADE_ACTION_DEAL;
-      req.symbol = _Symbol;
-      req.volume = lot;
-      req.type = ORDER_TYPE_BUY;
-      req.price = ask;
-      req.sl = ask - slPts*_Point;
-      req.tp = ask + tpPts*_Point;
-      req.magic = MAGIC;
-      req.comment = "MultiEngine_Buy";
-      req.type_filling = FillTypeSet;
-      OrderSend(req, res);
-   }
-   else if(sellSignal)
-   {
-      MqlTradeRequest req; ZeroMemory(req);
-      MqlTradeResult res; ZeroMemory(res);
-      req.action = TRADE_ACTION_DEAL;
-      req.symbol = _Symbol;
-      req.volume = lot;
-      req.type = ORDER_TYPE_SELL;
-      req.price = bid;
-      req.sl = bid + slPts*_Point;
-      req.tp = bid - tpPts*_Point;
-      req.magic = MAGIC;
-      req.comment = "MultiEngine_Sell";
-      req.type_filling = FillTypeSet;
-      OrderSend(req, res);
    }
 }
