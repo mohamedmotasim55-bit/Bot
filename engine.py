@@ -1,5 +1,10 @@
 import os, subprocess, shutil, time, re, json, urllib.request, glob
 
+# تعريف الاتصال بهوية متصفح لتجاوز حظر التحميل (403 Forbidden)
+opener = urllib.request.build_opener()
+opener.addheaders = [('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')]
+urllib.request.install_opener(opener)
+
 def setup_mt5():
     if not os.path.exists(r"C:\MT5\terminal64.exe"):
         url = "https://mql5.com"
@@ -35,7 +40,7 @@ def call_groq(sys_p, usr_p, temp):
         headers={
             "Authorization": "Bearer " + os.environ["GROQ_KEY"],
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0"
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
         }
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -151,4 +156,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-      
+    
