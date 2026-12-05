@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: quant-institution-group
@@ -23,11 +24,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run Quant Institution Engine
+      - name: Run 6-Hour Quant Institution Loop
         env:
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_KEY: ${{ secrets.GROQ_API_KEY }}
           MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
           MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
           MT5_SERVER: ${{ secrets.MT5_SERVER }}
         run: python engine.py
+
+      - name: Package & Publish Downloadable Bot
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "Pkg"
+          $fs = @("Best_GoldHFT.mq5","Best_GoldHFT.ex5","BOT_DETAILS.txt","history_log.txt","best_profit.txt","difficulty_level.txt")
+          foreach ($f in $fs) { if (Test-Path $f) { Copy-Item $f "Pkg\" } }
+          Compress-Archive -Path "Pkg\*" -DestinationPath "Gold_Bot_Ready.zip" -Force
+          $tag = "bot-v${{ github.run_number }}"
+          gh release create $tag "Gold_Bot_Ready.zip" "Best_GoldHFT.ex5" "BOT_DETAILS.txt" --title "Gold Bot #${{ github.run_number }}" --notes-file "BOT_DETAILS.txt"
+
+      - name: Trigger Next 6-Hour Session
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run windows.yml
         
