@@ -2,59 +2,48 @@ import os
 import re
 import subprocess
 import shutil
+import MetaTrader5 as mt5
+import datetime
 
 MT5_PATH = r'C:\MT5\terminal64.exe'
 METAEDITOR_PATH = r'C:\MT5\metaeditor64.exe'
 EXPERTS_DIR = r'C:\MT5\MQL5\Experts'
 
+def download_history(symbol, f_date, t_date):
+    """يقوم بتسجيل الدخول وتحميل البيانات التاريخية للأسبوع المختار"""
+    print(f"[MT5] Downloading history for {symbol} from {f_date} to {t_date}...")
+    
+    # تهيئة الاتصال
+    if not mt5.initialize(path=MT5_PATH):
+        print(f"[MT5 ERROR] initialize() failed, error code = {mt5.last_error()}")
+        return False
+
+    # تسجيل الدخول (يقرأ من متغيرات البيئة)
+    login = int(os.environ.get('MT5_LOGIN', '0'))
+    password = os.environ.get('MT5_PASSWORD', '')
+    server = os.environ.get('MT5_SERVER', '')
+    
+    authorized = mt5.login(login=login, password=password, server=server)
+    if not authorized:
+        print(f"[MT5 ERROR] login failed, error code = {mt5.last_error()}")
+        mt5.shutdown()
+        return False
+
+    # تحويل التواريخ
+    dt_from = datetime.datetime.strptime(f_date, '%Y.%m.%d')
+    dt_to = datetime.datetime.strptime(t_date, '%Y.%m.%d')
+    
+    # طلب الداتا (بيجبر المنصة تنزلها من السيرفر)
+    rates = mt5.copy_rates_range(symbol, mt5.TIMEFRAME_M1, dt_from, dt_to)
+    
+    mt5.shutdown()
+    
+    if rates is None or len(rates) == 0:
+        print(f"[MT5 WARNING] No data received for this period.")
+        return False
+        
+    print(f"[MT5 SUCCESS] Downloaded {len(rates)} bars.")
+    return True
+
 def compile_ea(mq5_file_name):
-    os.makedirs(EXPERTS_DIR, exist_ok=True)
-    mq5_path = os.path.join(EXPERTS_DIR, mq5_file_name)
-    log_path = os.path.join(EXPERTS_DIR, mq5_file_name.replace('.mq5', '.log'))
-    
-    if os.path.exists(log_path):
-        try: os.remove(log_path)
-        except Exception: pass
-
-    if not os.path.exists(mq5_file_name):
-        return False, "File not found"
-
-    shutil.copy(mq5_file_name, mq5_path)
-    subprocess.run([METAEDITOR_PATH, '/compile:' + mq5_path, '/log'], check=False)
-    
-    if os.path.exists(log_path):
-        raw = open(log_path, 'rb').read()
-        log_text = raw.decode('utf-16' if b'\x00' in raw else 'utf-8', errors='ignore')
-        if '0 errors' in log_text:
-            return True, log_text
-        return False, log_text
-    return False, "No log generated"
-
-def read_report(report_path):
-    if not os.path.exists(report_path):
-        return None
-    
-    raw = open(report_path, 'rb').read()
-    html = raw.decode('utf-16' if b'\x00' in raw else 'utf-8', errors='ignore')
-    text = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', html))
-    
-    mp = re.search(r'Total Net Profit\s*([-\d\.,]+)', text)
-    prof = float(mp.group(1).replace(',', '')) if mp else 0.0
-    
-    mt = re.search(r'Total Trades\s*(\d+)', text)
-    tr = int(mt.group(1)) if mt else 0
-    
-    mw = re.search(r'Profit Trades[^\(]*\(([\d\.]+)%', text)
-    wr = float(mw.group(1)) if mw else 0.0
-    
-    md = re.search(r'Drawdown[^\(]*\(([\d\.]+)%', text)
-    dd = float(md.group(1)) if md else 100.0
-    
-    return {"profit": prof, "trades": tr, "win_rate": wr, "drawdown": dd, "raw_text": text[:3000]}
-
-def run_backtest(ini_file, report_file):
-    if os.path.exists(report_file):
-        os.remove(report_file)
-    
-    subprocess.run([MT5_PATH, '/portable', '/config:' + ini_file], check=False)
-    return read_report(report_file)
+    # ... (باقي الكود زي ما هو)
