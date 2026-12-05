@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: quant-institution-group
+  cancel-in-progress: false
+
 jobs:
   evolve:
     runs-on: windows-latest
