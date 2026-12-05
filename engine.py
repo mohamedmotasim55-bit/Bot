@@ -38,13 +38,6 @@ def read_auto(p):
     raw = open(p, "rb").read()
     return raw.decode("utf-16" if b"\x00" in raw else "utf-8", errors="ignore")
 
-def print_mt5_logs():
-    for folder in [r"C:\MT5\logs", r"C:\MT5\Tester\logs"]:
-        logs = sorted(glob.glob(os.path.join(folder, "*.log")))
-        if logs:
-            txt = read_auto(logs[-1])
-            print(f"--- {os.path.basename(folder)} ---\n" + txt[-1000:], flush=True)
-
 def compile_box():
     mq, lg = os.path.join(EXP, "GoldHFT.mq5"), os.path.join(EXP, "GoldHFT.log")
     for a in range(3):
@@ -71,6 +64,13 @@ def push_git(m):
 
 def main():
     setup()
+    login = os.environ.get("MT5_LOGIN", "").strip()
+    pwd = os.environ.get("MT5_PASSWORD", "").strip()
+    srv = os.environ.get("MT5_SERVER", "").strip()
+    print(f"Account Check -> Login:{login} | Server:{srv} | PassLen:{len(pwd)}", flush=True)
+    if not login or not pwd or not srv:
+        raise RuntimeError("MISSING SECRETS! Please check MT5_LOGIN, MT5_PASSWORD, MT5_SERVER in GitHub Secrets.")
+
     subprocess.run(["git", "config", "--global", "user.name", "Quant Council"])
     subprocess.run(["git", "config", "--global", "user.email", "ai@quant.local"])
     lvls = {
@@ -81,7 +81,7 @@ def main():
         5:("2026.09.01","2026.12.01","40","80","Lvl5 3-Months 40pt"),
         6:("2026.08.01","2026.12.01","45","100","Lvl6 4-Months 45pt")
     }
-    symbols = ["XAUUSD", "GOLD", "XAUUSDm", "XAUUSD.a", "XAUUSD.r", "XAUUSD.i"]
+    symbols = ["XAUUSD", "GOLD", "XAUUSDm", "XAUUSD.a", "XAUUSD.r"]
     sym_idx = 0
     t0, i = time.time(), 0
     while (time.time() - t0) < 19800:
@@ -95,16 +95,25 @@ def main():
         if not os.path.exists("Best_GoldHFT.ex5"): save_best(lvl, bp, 0, 0.0, 0.0, "Baseline")
         rp = r"C:\MT5\report.htm"
         if os.path.exists(rp): os.remove(rp)
-        ini = open("tester.ini", encoding="utf-8").read()
-        ini = re.sub(r"Symbol=.*", f"Symbol={cur_sym}", ini)
-        for k, v in [("MT5_LOGIN_PLACEHOLDER",os.environ["MT5_LOGIN"].strip()),("MT5_PASSWORD_PLACEHOLDER",os.environ["MT5_PASSWORD"].strip()),("MT5_SERVER_PLACEHOLDER",os.environ["MT5_SERVER"].strip()),("FROM_DATE_PLACEHOLDER",f_dt),("TO_DATE_PLACEHOLDER",t_dt),("SPREAD_PLACEHOLDER",sp),("LATENCY_PLACEHOLDER",lat)]: ini = ini.replace(k, v)
-        open(r"C:\MT5\tester.ini", "w", encoding="ascii").write(ini)
-        subprocess.run([MT5, "/portable", r"/config:C:\MT5\tester.ini"])
+
+        ini_txt = (
+            f"[Common]\(\r\nLogin={login}\r\nPassword={pwd}\r\nServer={srv}\r\nProxyEnable=0\r\\)n"
+            f"[Tester]\(\r\nExpert=GoldHFT.ex5\r\nSymbol={cur_sym}\r\nPeriod=M1\r\nModel=1\r\nOptimization=0\r\\)n"
+            f"FromDate={f_dt}\(\r\nToDate={t_dt}\r\nDeposit=10\r\nCurrency=USD\r\nLeverage=1000\r\\)n"
+            f"Spread={sp}\(\r\nExecutionMode={lat}\r\nReport=report.htm\r\nReplaceReport=1\r\nShutdownTerminal=1\r\\)n"
+        )
+        ini_path = r"C:\MT5\tester.ini"
+        open(ini_path, "w", encoding="utf-16").write(ini_txt)
+        subprocess.run([MT5, "/portable", "/config:" + ini_path])
+
         if not os.path.exists(rp):
-            print(f"No report for {cur_sym}! Checking MT5 logs & trying next symbol...", flush=True)
-            print_mt5_logs()
+            print(f"No report for {cur_sym}! Checking MT5 logs...", flush=True)
+            for folder in [r"C:\MT5\logs", r"C:\MT5\Tester\logs"]:
+                logs = sorted(glob.glob(os.path.join(folder, "*.log")))
+                if logs: print(read_auto(logs[-1])[-800:], flush=True)
             sym_idx += 1
             time.sleep(5); continue
+
         rep = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", read_auto(rp)))
         mp = re.search(r"Total Net Profit\s*([-\d\.,]+)", rep); prof = float(mp.group(1).replace(",", "")) if mp else 0.0
         mt = re.search(r"Total Trades\s*(\d+)", rep); tr = int(mt.group(1)) if mt else 0
