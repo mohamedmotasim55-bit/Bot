@@ -5,21 +5,22 @@ def is_valid_exe(path):
 
 def setup_mt5():
     if not os.path.exists(r"C:\MT5\terminal64.exe"):
-        urls = [
-            "https://terminal.free",
-            "https://mql5.com"
-        ]
-        for u in urls:
-            subprocess.run([
-                "curl.exe", "-L", "-s", "-S",
-                "-H", "Referer: https://www.metatrader5.com/",
-                "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "-o", "mt5setup.exe", u
-            ])
-            if is_valid_exe("mt5setup.exe"):
-                break
         if not is_valid_exe("mt5setup.exe"):
-            raise RuntimeError("Failed to download valid mt5setup.exe")
+            urls = [
+                "https://terminal.free",
+                "https://mql5.com"
+            ]
+            for u in urls:
+                subprocess.run([
+                    "curl.exe", "-L", "-s", "-S",
+                    "-H", "Referer: https://metatrader5.com",
+                    "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "-o", "mt5setup.exe", u
+                ])
+                if is_valid_exe("mt5setup.exe"):
+                    break
+        if not is_valid_exe("mt5setup.exe"):
+            raise RuntimeError("Please upload mt5setup.exe to your GitHub repository root folder.")
         subprocess.run([os.path.abspath("mt5setup.exe"), "/auto"], check=True)
         files = glob.glob(r"C:\Program Files\**\terminal64.exe", recursive=True)
         mt5_dir = os.path.dirname(files[0])
@@ -167,4 +168,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+        
