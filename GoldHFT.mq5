@@ -1,212 +1,216 @@
+//+------------------------------------------------------------------+
+//|                                                  GoldHFT.mq5     |
+//+------------------------------------------------------------------+
 #property strict
-#property version "1.00"
 
-input int    MaxSpreadPts = 50;
-input double RiskPct      = 15.0; // High risk for compounding
-input int    MaxOpen      = 5;
-input int    SL_Pts       = 100;
-input int    TP_Pts       = 300;
-input int    TrailStart   = 50;
-input int    TrailStep    = 10;
+input double StartBalance = 1000.0;
+input double TargetProfit = 150.0;
+input int    MaxTrades    = 5;
+input int    SL_Points    = 50;
+input int    TP_Points    = 300;
+input int    TrailStart   = 20;
+input int    TrailDist    = 10;
+input int    SpreadLimit  = 35;
 
-#define MAGIC 998877
+#define MAGIC 20231027
 
-int hATR, hEMA1, hEMA2, hRSI;
-double lastMid = 0;
+ENUM_ORDER_TYPE_FILLING FillTypeSet = ORDER_FILLING_FOK;
 
-bool SetFilling() {
-   long filling = SymbolInfoInteger(_Symbol, SYMBOL_FILLING_MODE);
-   if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK)
-      return true;
-   if((filling & SYMBOL_FILLING_IOC) == SYMBOL_FILLING_IOC)
-      return true;
-   return false;
-}
+int OnInit()
+{
+   // Set filling type dynamically per symbol requirements
+   long fillingMode = SymbolInfoInteger(_Symbol, SYMBOL_FILLING_MODE);
+   if((fillingMode & SYMBOL_FILLING_FOK) != 0)
+      FillTypeSet = ORDER_FILLING_FOK;
+   else if((fillingMode & SYMBOL_FILLING_IOC) != 0)
+      FillTypeSet = ORDER_FILLING_IOC;
+   else
+      FillTypeSet = ORDER_FILLING_RETURN;
 
-int OnInit() {
-   // Set filling type as requested
-   MqlTradeRequest req;
-   ZeroMemory(req);
-   req.symbol = _Symbol;
-   // Just checking if we can determine filling, usually done in order send
-   // The prompt asks to use tr.SetTypeFillingBySymbol inside OnInit. 
-   // Since CTrade is not used in previous code, we stick to raw OrderSend 
-   // but we can force the filling mode in the request struct later.
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
+      Alert("Trade not allowed");
    
-   hATR  = iATR(_Symbol, PERIOD_M1, 14);
-   hEMA1 = iMA(_Symbol, PERIOD_M1, 5, 0, MODE_EMA, PRICE_CLOSE);
-   hEMA2 = iMA(_Symbol, PERIOD_M1, 15, 0, MODE_EMA, PRICE_CLOSE);
-   hRSI  = iRSI(_Symbol, PERIOD_M1, 10, PRICE_CLOSE);
-   
-   if(hATR==INVALID_HANDLE || hEMA1==INVALID_HANDLE || hEMA2==INVALID_HANDLE || hRSI==INVALID_HANDLE)
-      return INIT_FAILED;
-   return INIT_SUCCEEDED;
+   return(INIT_SUCCEEDED);
 }
 
-void OnDeinit(const int reason) {
-   IndicatorRelease(hATR);
-   IndicatorRelease(hEMA1);
-   IndicatorRelease(hEMA2);
-   IndicatorRelease(hRSI);
+void OnDeinit(const int reason)
+{
+   // No indicators to release in this version
 }
 
-double CalcLot() {
-   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
-   double eq  = AccountInfoDouble(ACCOUNT_EQUITY);
-   double base= MathMin(bal, eq);
-   double risk= base * (RiskPct/100.0);
+// Aggressive Compounding: Risk based on current equity vs initial
+double GetLot()
+{
+   double balance = AccountInfoDouble(ACCOUNT_EQUITY);
    double tickVal = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
    double tickSize= SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(tickVal==0 || tickSize==0) return(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN));
    
-   double lotCalc = risk / (SL_Pts * 10 * tickVal / tickSize); 
-   // Standard formula adjustment: RiskMoney / (SL_points_in_price * TickValue_Per_Lot * 100 for gold?)
-   // Let's use simpler: RiskMoney / (SL_Pts * _Point * TickValue)
-   // TickValue is per 1 lot per tick.
-   lotCalc = risk / (SL_Pts * _Point * tickVal);
+   // Compounding factor: increases risk as profit accumulates towards target
+   double profitPct = (balance - StartBalance) / StartBalance;
+   double riskMultiplier = 1.0 + (profitPct * 5.0); // Aggressive curve
+   if(riskMultiplier < 1.0) riskMultiplier = 1.0;
+   if(riskMultiplier > 10.0) riskMultiplier = 10.0; // Cap at 10x initial risk
+
+   double riskAmt = balance * 0.01 * riskMultiplier; // 1% base risk scaled
+   double slValue = SL_Points * tickSize;
+   double lot = riskAmt / (slValue / tickVal);
    
-   double minLot  = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-   double maxLot  = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   double stepLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   double step   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    
-   lotCalc = MathFloor(lotCalc/stepLot)*stepLot;
-   return MathMax(minLot, MathMin(maxLot, lotCalc));
+   lot = MathFloor(lot/step)*step;
+   return(MathMax(minLot, MathMin(maxLot, lot)));
 }
 
-bool CanTrade() {
-   long spread = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
-   return (spread <= MaxSpreadPts && PositionsTotal() < MaxOpen);
-}
-
-void Trailing() {
-   for(int i=PositionsTotal()-1; i>=0; i--) {
+void TrailingAll()
+{
+   for(int i=PositionsTotal()-1; i>=0; i--)
+   {
       ulong ticket = PositionGetTicket(i);
-      if(ticket==0) continue;
-      PositionSelectByTicket(ticket);
-      if(PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
-      
+      if(ticket==0 || PositionGetInteger(POSITION_MAGIC)!=MAGIC) continue;
+      double op = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL);
       long type = PositionGetInteger(POSITION_TYPE);
-      double openP = PositionGetDouble(POSITION_PRICE_OPEN);
-      double curSL = PositionGetDouble(POSITION_SL);
-      
-      double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
       double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+      double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      bool modify = false;
+      double newSL = 0;
       
-      if(type==POSITION_TYPE_BUY) {
-         double profitPts = (bid - openP) / _Point;
-         if(profitPts > TrailStart) {
-            double newSL = bid - TrailStep * _Point;
-            if(newSL > curSL + _Point) {
-               MqlTradeRequest req; MqlTradeResult res;
-               ZeroMemory(req); ZeroMemory(res);
-               req.action = TRADE_ACTION_SLTP;
-               req.position = ticket;
-               req.symbol = _Symbol;
-               req.sl = newSL;
-               req.tp = PositionGetDouble(POSITION_TP);
-               req.magic = MAGIC;
-               OrderSend(req, res);
-            }
+      if(type==POSITION_TYPE_BUY)
+      {
+         if(bid - op > TrailStart*_Point)
+         {
+            newSL = bid - TrailDist*_Point;
+            if(sl==0 || newSL > sl + _Point) modify = true;
          }
-      } else if(type==POSITION_TYPE_SELL) {
-         double profitPts = (openP - ask) / _Point;
-         if(profitPts > TrailStart) {
-            double newSL = ask + TrailStep * _Point;
-            if(newSL < curSL - _Point || curSL==0) {
-               MqlTradeRequest req; MqlTradeResult res;
-               ZeroMemory(req); ZeroMemory(res);
-               req.action = TRADE_ACTION_SLTP;
-               req.position = ticket;
-               req.symbol = _Symbol;
-               req.sl = newSL;
-               req.tp = PositionGetDouble(POSITION_TP);
-               req.magic = MAGIC;
-               OrderSend(req, res);
-            }
+      }
+      else if(type==POSITION_TYPE_SELL)
+      {
+         if(op - ask > TrailStart*_Point)
+         {
+            newSL = ask + TrailDist*_Point;
+            if(sl==0 || newSL < sl - _Point) modify = true;
          }
+      }
+      
+      if(modify)
+      {
+         MqlTradeRequest req; ZeroMemory(req);
+         MqlTradeResult res; ZeroMemory(res);
+         req.action = TRADE_ACTION_SLTP;
+         req.position = ticket;
+         req.sl = newSL;
+         req.tp = PositionGetDouble(POSITION_TP);
+         req.symbol = _Symbol;
+         req.type_filling = FillTypeSet;
+         OrderSend(req, res);
       }
    }
 }
 
-void OnTick() {
-   Trailing();
-   if(!CanTrade()) return;
-
-   double ema1[], ema2[], rsi[], atr[];
-   ArraySetAsSeries(ema1,true); ArraySetAsSeries(ema2,true);
-   ArraySetAsSeries(rsi,true); ArraySetAsSeries(atr,true);
+void OnTick()
+{
+   TrailingAll();
    
-   if(CopyBuffer(hEMA1,0,0,2,ema1)<2 || CopyBuffer(hEMA2,0,0,2,ema2)<2 ||
-      CopyBuffer(hRSI,0,0,2,rsi)<2 || CopyBuffer(hATR,0,0,2,atr)<2) return;
-
+   if(PositionsTotal() >= MaxTrades) return;
+   if(SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > SpreadLimit) return;
+   
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   double lot = CalcLot();
-   if(lot<=0) return;
-
-   bool signal = false;
-   int dir = 0; // 1 buy, -1 sell
-
-   // 1. Trend: EMA cross + ATR expansion
-   if(ema1[1] <= ema2[1] && ema1[0] > ema2[0] && atr[0] > atr[1]*1.2) { dir=1; signal=true; }
-   if(ema1[1] >= ema2[1] && ema1[0] < ema2[0] && atr[0] > atr[1]*1.2) { dir=-1; signal=true; }
-
-   // 2. Range: RSI extremes
-   if(!signal && rsi[0] < 20 && bid > lastMid) { dir=1; signal=true; }
-   if(!signal && rsi[0] > 80 && bid < lastMid) { dir=-1; signal=true; }
-
-   // 3. Breakout: Price > Recent High + ATR spike
-   double high14[], low14[];
-   ArraySetAsSeries(high14,true); ArraySetAsSeries(low14,true);
-   CopyHigh(_Symbol, PERIOD_M1, 1, 14, high14);
-   CopyLow(_Symbol, PERIOD_M1, 1, 14, low14);
-   double recentHigh = MathMax(high14[0], high14[1]);
-   double recentLow = MathMin(low14[0], low14[1]);
-
-   if(!signal && ask > recentHigh && atr[0] > atr[1]*1.5) { dir=1; signal=true; }
-   if(!signal && bid < recentLow && atr[0] > atr[1]*1.5) { dir=-1; signal=true; }
-
-   // 4. Liquidity Sweep: Instant reversal after touching extreme
-   if(!signal && ask > recentHigh && iClose(_Symbol, PERIOD_M1, 1) < recentHigh) { dir=-1; signal=true; }
-   if(!signal && bid < recentLow && iClose(_Symbol, PERIOD_M1, 1) > recentLow) { dir=1; signal=true; }
-
-   // 5. News Spike: Massive intra-tick velocity (approximated by ATR ratio > 2.0)
-   if(!signal && atr[0] > atr[1]*2.0) {
-      // Follow momentum direction
-      if(ema1[0] > ema2[0]) dir=1; else dir=-1;
-      signal=true;
+   double lot = GetLot();
+   if(lot==0) return;
+   
+   // Buffers for Indicators
+   double ma[]; ArraySetAsSeries(ma,true);
+   double atr[]; ArraySetAsSeries(atr,true);
+   double rsi[]; ArraySetAsSeries(rsi,true);
+   
+   int hMA = iMA(_Symbol, PERIOD_M1, 5, 0, MODE_EMA, PRICE_CLOSE);
+   int hATR = iATR(_Symbol, PERIOD_M1, 14);
+   int hRSI = iRSI(_Symbol, PERIOD_M1, 7, PRICE_CLOSE);
+   
+   if(CopyBuffer(hMA,0,0,3,ma)<3) return;
+   if(CopyBuffer(hATR,0,0,1,atr)<1) return;
+   if(CopyBuffer(hRSI,0,0,1,rsi)<1) return;
+   
+   IndicatorRelease(hMA);
+   IndicatorRelease(hATR);
+   IndicatorRelease(hRSI);
+   
+   bool buySignal = false, sellSignal = false;
+   int slPts = SL_Points;
+   int tpPts = TP_Points;
+   
+   // 1. Trend Engine
+   if(ma[0]>ma[1] && ma[1]>ma[2]) buySignal = true;
+   else if(ma[0]<ma[1] && ma[1]<ma[2]) sellSignal = true;
+   
+   // 2. Range Engine (Rebound from extremes)
+   if(!buySignal && !sellSignal)
+   {
+      if(rsi[0] < 20) buySignal = true;
+      else if(rsi[0] > 80) sellSignal = true;
    }
-
-   if(signal && dir!=0) {
-      MqlTradeRequest req; MqlTradeResult res;
-      ZeroMemory(req); ZeroMemory(res);
+   
+   // 3. Breakout Engine (High Volatility)
+   if(!buySignal && !sellSignal)
+   {
+      if(ask > (ma[2] + atr[2])) buySignal = true;
+      else if(bid < (ma[2] - atr[2])) sellSignal = true;
+   }
+   
+   // 4. Liquidity Sweep (Wick rejection)
+   if(!buySignal && !sellSignal)
+   {
+      double lowPrev = iLow(_Symbol, PERIOD_M1, 1);
+      double highPrev = iHigh(_Symbol, PERIOD_M1, 1);
+      if(ask > highPrev) buySignal = true;
+      if(bid < lowPrev) sellSignal = true;
+   }
+   
+   // 5. News Spike (High Velocity)
+   if(!buySignal && !sellSignal)
+   {
+      double chg = ask - iClose(_Symbol, PERIOD_M1, 1);
+      if(MathAbs(chg) > atr[0]*2.0)
+      {
+         if(chg>0) buySignal = true;
+         else sellSignal = true;
+      }
+   }
+   
+   if(buySignal)
+   {
+      MqlTradeRequest req; ZeroMemory(req);
+      MqlTradeResult res; ZeroMemory(res);
       req.action = TRADE_ACTION_DEAL;
       req.symbol = _Symbol;
       req.volume = lot;
-      req.deviation = 20;
+      req.type = ORDER_TYPE_BUY;
+      req.price = ask;
+      req.sl = ask - slPts*_Point;
+      req.tp = ask + tpPts*_Point;
       req.magic = MAGIC;
-      req.comment = "Inst_EA";
-      
-      // Set Filling Type
-      long filling = SymbolInfoInteger(_Symbol, SYMBOL_FILLING_MODE);
-      if((filling & SYMBOL_FILLING_FOK) == SYMBOL_FILLING_FOK)
-         req.type_filling = ORDER_FILLING_FOK;
-      else if((filling & SYMBOL_FILLING_IOC) == SYMBOL_FILLING_IOC)
-         req.type_filling = ORDER_FILLING_IOC;
-      else
-         req.type_filling = ORDER_FILLING_RETURN;
-
-      if(dir==1) {
-         req.type = ORDER_TYPE_BUY;
-         req.price = ask;
-         req.sl = ask - SL_Pts*_Point;
-         req.tp = ask + TP_Pts*_Point;
-      } else {
-         req.type = ORDER_TYPE_SELL;
-         req.price = bid;
-         req.sl = bid + SL_Pts*_Point;
-         req.tp = bid - TP_Pts*_Point;
-      }
+      req.comment = "MultiEngine_Buy";
+      req.type_filling = FillTypeSet;
       OrderSend(req, res);
    }
-   lastMid = (ask+bid)/2.0;
+   else if(sellSignal)
+   {
+      MqlTradeRequest req; ZeroMemory(req);
+      MqlTradeResult res; ZeroMemory(res);
+      req.action = TRADE_ACTION_DEAL;
+      req.symbol = _Symbol;
+      req.volume = lot;
+      req.type = ORDER_TYPE_SELL;
+      req.price = bid;
+      req.sl = bid + slPts*_Point;
+      req.tp = bid - tpPts*_Point;
+      req.magic = MAGIC;
+      req.comment = "MultiEngine_Sell";
+      req.type_filling = FillTypeSet;
+      OrderSend(req, res);
+   }
 }
