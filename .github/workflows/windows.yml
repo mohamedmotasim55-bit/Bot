@@ -4,12 +4,12 @@ on:
   push:
     branches: [ "main" ]
   schedule:
-    - cron: '0 */6 * * *' # يشتغل تلقائياً كل 6 ساعات
-  workflow_dispatch: # يسمح لك بتشغيله يدوياً من صفحة الإجراءات
+    - cron: '0 */6 * * *' 
+  workflow_dispatch: 
 
 jobs:
   build-and-run:
-    runs-on: windows-latest # إجبار السيرفر على استخدام ويندوز لأن MT5 لا يعمل على لينكس
+    runs-on: windows-latest 
 
     steps:
     - name: Checkout Code
@@ -22,12 +22,18 @@ jobs:
 
     - name: Install MT5
       run: |
-        # تشغيل ملف التنصيب بصمت
-        Start-Process -FilePath ".\mt5setup.exe" -ArgumentList "/auto" -Wait
-        # نسخ ملفات MT5 إلى المسار الذي يتوقعه السكريبت
-        $source = "$env:APPDATA\MetaQuotes\Terminal\*"
+        # إنشاء المسارات مسبقاً لضمان عدم حدوث أخطاء
         New-Item -ItemType Directory -Force -Path "C:\MT5"
-        Copy-Item -Path $source -Destination "C:\MT5" -Recurse -Force
+        New-Item -ItemType Directory -Force -Path "C:\MT5\MQL5\Experts"
+        
+        # تشغيل ملف التنصيب
+        Start-Process -FilePath ".\mt5setup.exe" -ArgumentList "/auto" -Wait
+        
+        # نسخ الملفات من مسار التنصيب الافتراضي إلى مسارنا المخصص
+        $possiblePaths = @("C:\Program Files\MetaTrader 5\*", "$env:APPDATA\MetaQuotes\Terminal\*")
+        foreach ($path in $possiblePaths) {
+            Copy-Item -Path $path -Destination "C:\MT5" -Recurse -Force -ErrorAction SilentlyContinue
+        }
       shell: powershell
 
     - name: Install Python Dependencies
@@ -37,7 +43,7 @@ jobs:
 
     - name: Run 6-Hour Quant Institution Loop
       env:
-        PYTHONIOENCODING: utf-8 # هذا السطر هو اللي حل مشكلة الإيموجي
+        PYTHONIOENCODING: utf-8 
         GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
         MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
         MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
