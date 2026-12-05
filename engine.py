@@ -68,9 +68,6 @@ def main():
     pwd = os.environ.get("MT5_PASSWORD", "").strip()
     srv = os.environ.get("MT5_SERVER", "").strip()
     print(f"Account Check -> Login:{login} | Server:{srv} | PassLen:{len(pwd)}", flush=True)
-    if not login or not pwd or not srv:
-        raise RuntimeError("MISSING SECRETS! Please check MT5_LOGIN, MT5_PASSWORD, MT5_SERVER in GitHub Secrets.")
-
     subprocess.run(["git", "config", "--global", "user.name", "Quant Council"])
     subprocess.run(["git", "config", "--global", "user.email", "ai@quant.local"])
     lvls = {
@@ -96,15 +93,36 @@ def main():
         rp = r"C:\MT5\report.htm"
         if os.path.exists(rp): os.remove(rp)
 
-        ini_txt = (
-            f"[Common]\(\r\nLogin={login}\r\nPassword={pwd}\r\nServer={srv}\r\nProxyEnable=0\r\\)n"
-            f"[Tester]\(\r\nExpert=GoldHFT.ex5\r\nSymbol={cur_sym}\r\nPeriod=M1\r\nModel=1\r\nOptimization=0\r\\)n"
-            f"FromDate={f_dt}\(\r\nToDate={t_dt}\r\nDeposit=10\r\nCurrency=USD\r\nLeverage=1000\r\\)n"
-            f"Spread={sp}\(\r\nExecutionMode={lat}\r\nReport=report.htm\r\nReplaceReport=1\r\nShutdownTerminal=1\r\\)n"
-        )
+        lines = [
+            "[Common]",
+            f"Login={login}",
+            f"Password={pwd}",
+            f"Server={srv}",
+            "ProxyEnable=0",
+            "[Tester]",
+            "Expert=GoldHFT.ex5",
+            f"Symbol={cur_sym}",
+            "Period=M1",
+            "Model=1",
+            "Optimization=0",
+            f"FromDate={f_dt}",
+            f"ToDate={t_dt}",
+            "Deposit=10",
+            "Currency=USD",
+            "Leverage=1000",
+            f"Spread={sp}",
+            f"ExecutionMode={lat}",
+            "Report=report.htm",
+            "ReplaceReport=1",
+            "ShutdownTerminal=1"
+        ]
         ini_path = r"C:\MT5\tester.ini"
-        open(ini_path, "w", encoding="utf-16").write(ini_txt)
-        subprocess.run([MT5, "/portable", "/config:" + ini_path])
+        open(ini_path, "w", encoding="utf-16").write("\(\r\\)n".join(lines) + "\(\r\\)n")
+        try:
+            subprocess.run([MT5, "/portable", "/config:" + ini_path], timeout=120)
+        except subprocess.TimeoutExpired:
+            print("MT5 Timeout! Killing process...", flush=True)
+            subprocess.run(["taskkill", "/F", "/IM", "terminal64.exe"], check=False)
 
         if not os.path.exists(rp):
             print(f"No report for {cur_sym}! Checking MT5 logs...", flush=True)
@@ -149,4 +167,4 @@ def main():
 
 if __name__ == "__main__":
     main()
- 
+     
