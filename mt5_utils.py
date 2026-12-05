@@ -8,6 +8,10 @@ METAEDITOR_PATH = r'C:\MT5\metaeditor64.exe'
 EXPERTS_DIR = r'C:\MT5\MQL5\Experts'
 
 def compile_ea(mq5_file_name):
+    # --- هذا السطر الجديد لإنشاء المجلد إذا لم يكن موجوداً ---
+    os.makedirs(EXPERTS_DIR, exist_ok=True)
+    # -----------------------------------------------------
+    
     mq5_path = os.path.join(EXPERTS_DIR, mq5_file_name)
     log_path = os.path.join(EXPERTS_DIR, mq5_file_name.replace('.mq5', '.log'))
     
