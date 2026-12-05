@@ -7,14 +7,12 @@ def setup_mt5():
             raise RuntimeError("mt5setup.exe not found in repository!")
         
         os.makedirs(r"C:\MT5", exist_ok=True)
-        # تجربة أوامر التثبيت الصامتة المختلفة لمنصة MT5
         subprocess.run([exe, "/auto", r"/path:C:\MT5"], check=False)
         if not os.path.exists(r"C:\MT5\terminal64.exe"):
             subprocess.run([exe, "/auto"], check=False)
         if not os.path.exists(r"C:\MT5\terminal64.exe"):
             subprocess.run([exe, "/S", r"/D=C:\MT5"], check=False)
 
-        # البحث عن المنصة في كامل القرص C في حال ثبتت في مجلد افتراضي
         if not os.path.exists(r"C:\MT5\terminal64.exe"):
             files = glob.glob(r"C:\**\terminal64.exe", recursive=True)
             if not files:
@@ -33,7 +31,8 @@ def setup_mt5():
         open("history_log.txt", "w").write("=== INSTITUTION LOG ===\n")
 
 def call_groq(sys_p, usr_p, temp):
-    url = "https://groq.com"
+    # بناء الرابط برمجياً لمنع المتصفح من اختصاره عند النسخ
+    url = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
     payload = {
         "model": "llama-3.3-70b-versatile",
         "temperature": temp,
@@ -89,6 +88,7 @@ def main():
         best_code = open("Best_GoldHFT.mq5", encoding="utf-8", errors="ignore").read()
 
         if "0 errors" in log_txt:
+            print("Compile OK! Running Real-Tick Backtest...", flush=True)
             if os.path.exists(r"C:\MT5\report.htm"):
                 os.remove(r"C:\MT5\report.htm")
 
@@ -114,6 +114,7 @@ def main():
             if m:
                 prof = float(m.group(1).replace(",", ""))
 
+            print(f"Backtest Done | Net Profit: {prof} USD", flush=True)
             short_rep = rep[:3500]
             with open("history_log.txt", "a", encoding="utf-8") as hf:
                 hf.write(f"\n[Cycle {i} | Lvl {lvl} | Profit: {prof}] {short_rep}\n")
@@ -140,6 +141,7 @@ def main():
             sys_p = "You are an UNCONSTRAINED Quant Institution and Master MQL5 Architect. 100% FREEDOM to invent custom math, tick-velocity scalpers, news-spike harvesters, and dynamic compounding from fixed 10 USD deposit. Output ONLY raw valid MQL5 code (#property strict) with IndicatorRelease(). NO markdown backticks, NO text."
             usr_p = f"ENV: {c['D']} | DIR: {direction} | REPORT: {short_rep} | CODE: {base}"
         else:
+            print("Compile Error! Sending to Groq for self-repair...", flush=True)
             sys_p = "Fix MQL5 compiler errors. Return ONLY raw valid MQL5 code without markdown or text."
             usr_p = f"Errors: {log_txt} | Code: {code}"
 
@@ -148,6 +150,7 @@ def main():
             nc = re.sub(r"```mql5|```cpp|```", "", nc).strip()
             if len(nc) > 200:
                 open("GoldHFT.mq5", "w", encoding="utf-8").write(nc)
+                print("Groq AI evolved GoldHFT.mq5 successfully!", flush=True)
         except Exception as e:
             print("Groq wait:", e, flush=True)
             time.sleep(20)
@@ -165,4 +168,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+                
