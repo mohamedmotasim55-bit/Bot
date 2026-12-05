@@ -33,45 +33,37 @@ def main_loop():
     best_profit = float(read_txt('best_profit.txt', '0.0'))
     cycle = 0
     
-    if not os.path.exists('tester.ini'):
+    # المستوى الأول: أسبوع واحد فقط للسرعة
+    # من 2026.07.01 إلى 2026.07.08
+    lvl_dates = ('2026.07.01', '2026.07.08') 
+
+    if not os.path.exists(INI_FILE):
         print("[ERROR] tester.ini not found.")
         return
 
     while True:
         cycle += 1
         
+        # شرط التوقف: الوصول لـ 50 ألف دولار
         if best_profit >= TARGET_PROFIT:
             print(f"[GOAL REACHED] ${best_profit} USD. Stopping the loop.")
             push_git(f"FINAL GOAL REACHED: {best_profit} USD")
             break 
             
-        print(f"\n=== Cycle {cycle} | Best Profit: {best_profit} USD | Target: {TARGET_PROFIT} USD ===")
+        # تحديث التواريخ في ملف tester.ini قبل كل دورة
+        ini_content = read_txt(INI_FILE)
+        ini_content = re.sub(r'FromDate=.*', f'FromDate={lvl_dates[0]}', ini_content)
+        ini_content = re.sub(r'ToDate=.*', f'ToDate={lvl_dates[1]}', ini_content)
+        write_txt(INI_FILE, ini_content)
+
+        print(f"\n=== Cycle {cycle} | Best Profit: {best_profit} USD | Target to Beat: {best_profit * 2} USD ===")
         
         # 1. الترجمة
         compiled, compile_log = compile_ea(CURRENT_EA)
         if not compiled:
-            print(f"[WARN] Compilation Failed. Reason: {compile_log[:200]}")
-            
-            # قراءة الكود الحالي
-            code = read_txt(CURRENT_EA)
-            if not code or len(code) < 200:
-                print("[ERROR] Current code is empty or corrupted. Reverting to Best_GoldHFT.mq5")
-                shutil.copy(BEST_EA, CURRENT_EA)
-                continue
-                
-            print("[INFO] Asking AI to fix the code...")
-            fix_prompt = f"Errors:\n{compile_log[-1500:]}\n\nCode:\n{code[:4000]}"
-            fixed_code = generate_code("Fix compilation errors. Return ONLY raw code.", "", fix_prompt)
-            
-            if fixed_code and len(fixed_code) > 200:
-                fixed_code = re.sub(r'```mql5|```', '', fixed_code).strip()
-                write_txt(CURRENT_EA, fixed_code)
-                print("[SUCCESS] AI provided a fix. Trying again...")
-            else:
-                print("[ERROR] AI failed to provide a fix (API limit or error). Reverting to Best_GoldHFT.mq5")
-                shutil.copy(BEST_EA, CURRENT_EA)
-                
-            time.sleep(15) # انتظار أطول لتجنب ضرب الـ Rate Limit
+            print(f"[WARN] Compilation Failed. Reverting to BEST code to avoid infinite loop.")
+            shutil.copy(BEST_EA, CURRENT_EA)
+            time.sleep(5)
             continue
             
         # 2. تشغيل الباك تست
@@ -79,7 +71,7 @@ def main_loop():
         report_data = run_backtest(INI_FILE, REPORT_PATH)
         
         if not report_data:
-            print("[ERROR] Backtest failed. Is MT5 running?")
+            print("[ERROR] Backtest failed or MT5 hung. Retrying...")
             time.sleep(10)
             continue
             
@@ -90,47 +82,53 @@ def main_loop():
         with open('history_log.txt', 'a', encoding='utf-8') as f:
             f.write(log_entry)
             
-        # 4. تحليل النتائج
+        # 4. التحليل بواسطة AI
         lessons = read_txt('lessons_learned.txt', '')
         plan = analyze_and_plan(report_data, best_profit, lessons)
         
         if not plan:
-            print("[WARN] AI Analysis failed. Using previous best.")
-            base_code = read_txt(BEST_EA)
-        else:
-            if 'LESSON:' in plan:
-                lesson_text = plan.split('LESSON:')[-1].strip()[:200]
-                with open('lessons_learned.txt', 'a', encoding='utf-8') as f:
-                    f.write(lesson_text + '\n')
-                    
-            # 5. تحديث البوت الأفضل
-            current_profit = report_data['profit']
-            if current_profit > best_profit and report_data['trades'] >= 50:
-                best_profit = current_profit
-                write_txt('best_profit.txt', best_profit)
-                shutil.copy(CURRENT_EA, BEST_EA)
-                write_txt('FINAL_RESULTS_REPORT.txt', report_data['raw_text'])
-                print(f"[NEW RECORD] {best_profit} USD.")
-                push_git(f"Cycle {cycle}: New Record {best_profit} USD")
-                base_code = read_txt(CURRENT_EA)
-            else:
-                print("[INFO] Failed to beat record. Keeping best bot.")
-                base_code = read_txt(BEST_EA)
+            print("[WARN] AI Analysis failed (API limit). Retrying...")
+            time.sleep(30) # انتظار طويل عشان نتجنب حظر جوجل
+            continue
+            
+        if 'LESSON:' in plan:
+            lesson_text = plan.split('LESSON:')[-1].strip()[:200]
+            with open('lessons_learned.txt', 'a', encoding='utf-8') as f:
+                f.write(lesson_text + '\n')
                 
+        # 5. شرط المضاعفة الصارم (Double the Profit)
+        current_profit = report_data['profit']
+        
+        # لو دي أول مرة (الربح صفر)، أي ربح موجب يعتبر نجاح.
+        # لو مش أول مرة، لازم الربح الجديد يكون ضعف الربح القديم على الأقل.
+        target_to_beat = best_profit * 2 if best_profit > 0 else 1.0 
+        
+        if current_profit >= target_to_beat and report_data['trades'] >= 10:
+            print(f"[NEW RECORD] Successfully DOUBLED the profit! New Best: {current_profit} USD")
+            best_profit = current_profit
+            write_txt('best_profit.txt', best_profit)
+            shutil.copy(CURRENT_EA, BEST_EA)
+            write_txt('FINAL_RESULTS_REPORT.txt', report_data['raw_text'])
+            push_git(f"Cycle {cycle}: Doubled Profit to {best_profit} USD")
+            base_code = read_txt(CURRENT_EA)
+        else:
+            print(f"[INFO] Failed to double profit (Current: {current_profit}, Needed: {target_to_beat}). Keeping BEST bot.")
+            base_code = read_txt(BEST_EA)
+            
         # 6. توليد كود جديد
-        print("[AI] Generating new aggressive code...")
+        print("[AI] Generating new ultra-aggressive code...")
         new_code = generate_code(plan, lessons, base_code)
         
         if new_code:
             new_code = re.sub(r'```mql5|```', '', new_code).strip()
             if len(new_code) > 250:
                 write_txt(CURRENT_EA, new_code)
-                print("[SUCCESS] Code updated.")
+                print("[SUCCESS] Code updated for next cycle.")
             else:
-                print("[WARN] Code too short. Reverting to Best.")
+                print("[WARN] AI code too short. Reverting to BEST.")
                 shutil.copy(BEST_EA, CURRENT_EA)
         else:
-            print("[WARN] AI failed to generate code. Reverting to Best.")
+            print("[WARN] AI failed to generate code. Reverting to BEST.")
             shutil.copy(BEST_EA, CURRENT_EA)
             
         time.sleep(10)
