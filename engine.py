@@ -1,30 +1,27 @@
 import os, subprocess, shutil, time, re, json, urllib.request, glob
 
-def is_valid_exe(path):
-    return os.path.exists(path) and os.path.getsize(path) > 500000 and open(path, "rb").read(2) == b"MZ"
-
 def setup_mt5():
     if not os.path.exists(r"C:\MT5\terminal64.exe"):
-        if not is_valid_exe("mt5setup.exe"):
-            urls = [
-                "https://terminal.free",
-                "https://mql5.com"
-            ]
-            for u in urls:
-                subprocess.run([
-                    "curl.exe", "-L", "-s", "-S",
-                    "-H", "Referer: https://metatrader5.com",
-                    "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                    "-o", "mt5setup.exe", u
-                ])
-                if is_valid_exe("mt5setup.exe"):
-                    break
-        if not is_valid_exe("mt5setup.exe"):
-            raise RuntimeError("Please upload mt5setup.exe to your GitHub repository root folder.")
-        subprocess.run([os.path.abspath("mt5setup.exe"), "/auto"], check=True)
-        files = glob.glob(r"C:\Program Files\**\terminal64.exe", recursive=True)
-        mt5_dir = os.path.dirname(files[0])
-        shutil.copytree(mt5_dir, r"C:\MT5", dirs_exist_ok=True)
+        exe = os.path.abspath("mt5setup.exe")
+        if not os.path.exists(exe):
+            raise RuntimeError("mt5setup.exe not found in repository!")
+        
+        os.makedirs(r"C:\MT5", exist_ok=True)
+        # تجربة أوامر التثبيت الصامتة المختلفة لمنصة MT5
+        subprocess.run([exe, "/auto", r"/path:C:\MT5"], check=False)
+        if not os.path.exists(r"C:\MT5\terminal64.exe"):
+            subprocess.run([exe, "/auto"], check=False)
+        if not os.path.exists(r"C:\MT5\terminal64.exe"):
+            subprocess.run([exe, "/S", r"/D=C:\MT5"], check=False)
+
+        # البحث عن المنصة في كامل القرص C في حال ثبتت في مجلد افتراضي
+        if not os.path.exists(r"C:\MT5\terminal64.exe"):
+            files = glob.glob(r"C:\**\terminal64.exe", recursive=True)
+            if not files:
+                raise RuntimeError("MT5 installation did not produce terminal64.exe")
+            mt5_dir = os.path.dirname(files[0])
+            shutil.copytree(mt5_dir, r"C:\MT5", dirs_exist_ok=True)
+
     os.makedirs(r"C:\MT5\MQL5\Experts", exist_ok=True)
     if not os.path.exists("Best_GoldHFT.mq5"):
         shutil.copy("GoldHFT.mq5", "Best_GoldHFT.mq5")
@@ -168,4 +165,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+    
