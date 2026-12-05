@@ -1,215 +1,218 @@
+//+------------------------------------------------------------------+
+//|                     XAUUSD M1 Aggressive EA                     |
+//|  5 independent entry systems: Trend, Range, Breakout, Liquidity   |
+//|  Sweep, News Spike. Aggressive compounding, instant trailing.   |
+//+------------------------------------------------------------------+
 #property strict
+#property script_show_inputs
 
-//--- Global settings
-const double INITIAL_DEPOSIT = 10.0;
-input int    MaxSpreadPoints = 35;
-input double RiskPerTradePct = 15.0;
-input int    MaxConcurrent   = 3;
+//--- inputs
+input double  RiskPct          =15;      // % of equity risked per trade
+input int     MaxConcurrent    =3;       // max open positions
+input int     MaxSpreadPoints  =35;      // max spread (points)
+input int     TrailStartPoints =35;      // points profit before trailing
+input int     TrailStepPoints  =20;      // trailing step (points)
 
-//--- Magic number, deviation and filling type
-#define EXPERT_MAGIC   999888
-#define MAX_DEVIATION  10
-#define FILLING_TYPE   ORDER_FILLING_IOC
-
-enum ENUM_MARKET_REGIME { REGIME_TREND, REGIME_RANGE, REGIME_VOLATILE, REGIME_DEAD };
-
-double lastTickPrice = 0;
-ulong  lastTickTime  = 0;
-int    tickVelocity  = 0;
+//--- globals
+#define MAGIC   999888
+#define DEV     10
+CTrade  tr;
+double  LastMid=0;
 
 //+------------------------------------------------------------------+
-//| Expert initialization function                                   |
+//| Expert initialization                                            |
 //+------------------------------------------------------------------+
 int OnInit()
-{
+  {
+   tr.SetExpertMagicNumber(MAGIC);
+   tr.SetDeviation(DEV);
+   tr.SetTypeFillingBySymbol(_Symbol);   // required
    return(INIT_SUCCEEDED);
-}
+  }
 
 //+------------------------------------------------------------------+
-//| Market regime detection                                          |
+//| Calculate lot size with compounding                              |
 //+------------------------------------------------------------------+
-ENUM_MARKET_REGIME DetectMarketRegime()
-{
+double CalcLot(int sl_points)
+  {
+   double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+   double tick_val=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_VALUE);
+   if(tick_val<=0||sl_points<=0) return(0.01);
+   double risk_money=equity*RiskPct/100.0;
+   double lot=risk_money/(sl_points*_Point*tick_val);
+   double min=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   double max=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX);
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+   lot=MathFloor(lot/step)*step;
+   return(MathMax(min,MathMin(max,NormalizeDouble(lot,2))));
+  }
+
+//+------------------------------------------------------------------+
+//| Send order (direction)                                           |
+//+------------------------------------------------------------------+
+bool SendOrder(bool buy,double lot,double price,double sl,double tp,string comment)
+  {
+   if(buy) return(tr.Buy(lot,_Symbol,price,sl,tp,comment));
+   else    return(tr.Sell(lot,_Symbol,price,sl,tp,comment));
+  }
+
+//+------------------------------------------------------------------+
+//| Trend entry (EMA cross)                                          |
+//+------------------------------------------------------------------+
+void TrendEntry()
+  {
+   int hFast=iMA(_Symbol,PERIOD_M1,3,0,MODE_EMA,PRICE_CLOSE);
+   int hSlow=iMA(_Symbol,PERIOD_M1,8,0,MODE_EMA,PRICE_CLOSE);
+   double fast[],slow[];
+   ArraySetAsSeries(fast,true); ArraySetAsSeries(slow,true);
+   if(CopyBuffer(hFast,0,0,2,fast)<2||CopyBuffer(hSlow,0,0,2,slow)<2)
+      { IndicatorRelease(hFast); IndicatorRelease(hSlow); return; }
+   IndicatorRelease(hFast); IndicatorRelease(hSlow);
+
+   int sl=80,tp=120;
+   double lot=CalcLot(sl);
+   double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+   double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+   if(fast[0]>slow[0] && fast[1]<=slow[1])
+        SendOrder(true,lot,ask,ask-sl*_Point,ask+tp*_Point,"TrendBuy");
+   else if(fast[0]<slow[0] && fast[1]>=slow[1])
+        SendOrder(false,lot,bid,bid+sl*_Point,bid-tp*_Point,"TrendSell");
+  }
+
+//+------------------------------------------------------------------+
+//| Range entry (RSI bounce)                                        |
+//+------------------------------------------------------------------+
+void RangeEntry()
+  {
+   int hRSI=iRSI(_Symbol,PERIOD_M1,5,PRICE_CLOSE);
+   double rsi[];
+   ArraySetAsSeries(rsi,true);
+   if(CopyBuffer(hRSI,0,0,2,rsi)<2){ IndicatorRelease(hRSI); return; }
+   IndicatorRelease(hRSI);
+   int sl=70,tp=110;
+   double lot=CalcLot(sl);
+   double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+   double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+   if(rsi[0]<20) SendOrder(true,lot,ask,ask-sl*_Point,ask+tp*_Point,"RangeBuy");
+   if(rsi[0]>80) SendOrder(false,lot,bid,bid+sl*_Point,bid-tp*_Point,"RangeSell");
+  }
+
+//+------------------------------------------------------------------+
+//| Breakout entry (new high/low)                                    |
+//+------------------------------------------------------------------+
+void BreakoutEntry()
+  {
+   double high[],low[];
+   ArraySetAsSeries(high,true); ArraySetAsSeries(low,true);
+   if(CopyHigh(_Symbol,PERIOD_M1,0,2,high)<2||CopyLow(_Symbol,PERIOD_M1,0,2,low)<2) return;
+   double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+   double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+   int sl=90,tp=130;
+   double lot=CalcLot(sl);
+   if(ask>high[1]) SendOrder(true,lot,ask,ask-sl*_Point,ask+tp*_Point,"BreakBuy");
+   if(bid<low[1])  SendOrder(false,lot,bid,bid+sl*_Point,bid-tp*_Point,"BreakSell");
+  }
+
+//+------------------------------------------------------------------+
+//| Liquidity sweep (volume spike + pullback)                        |
+//+------------------------------------------------------------------+
+void LiquiditySweep()
+  {
+   long vol[];
+   ArraySetAsSeries(vol,true);
+   if(CopyTickVolume(_Symbol,PERIOD_M1,0,3,vol)<3) return;
+   double avg=(vol[1]+vol[2])/2.0;
+   if(vol[0]>avg*3) // volume spike
+     {
+      double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      int sl=85,tp=115;
+      double lot=CalcLot(sl);
+      // price pullback after spike
+      if(ask<Close[1]) SendOrder(true,lot,ask,ask-sl*_Point,ask+tp*_Point,"SweepBuy");
+      if(bid>Close[1]) SendOrder(false,lot,bid,bid+sl*_Point,bid-tp*_Point,"SweepSell");
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| News spike (sudden ATR increase)                                 |
+//+------------------------------------------------------------------+
+void NewsSpike()
+  {
+   int hATR=iATR(_Symbol,PERIOD_M1,14);
    double atr[];
    ArraySetAsSeries(atr,true);
-   int hATR=iATR(_Symbol,PERIOD_M1,14);
-   if(CopyBuffer(hATR,0,0,3,atr)<3){ IndicatorRelease(hATR); return(REGIME_DEAD); }
+   if(CopyBuffer(hATR,0,0,2,atr)<2){ IndicatorRelease(hATR); return; }
    IndicatorRelease(hATR);
-
-   double spread=SymbolInfoInteger(_Symbol,SYMBOL_SPREAD);
-   if(spread>MaxSpreadPoints) return(REGIME_DEAD);
-
-   if(atr[0]>atr[1]*1.35) return(REGIME_VOLATILE);
-   if(MathAbs(atr[0]-atr[2])>_Point*50) return(REGIME_TREND);
-   return(REGIME_RANGE);
-}
-
-//+------------------------------------------------------------------+
-//| Lot calculation with compounding                                 |
-//+------------------------------------------------------------------+
-double CalculateCompoundingLot(int slPoints)
-{
-   double balance=AccountInfoDouble(ACCOUNT_BALANCE);
-   double equity =AccountInfoDouble(ACCOUNT_EQUITY);
-   double base   =MathMin(balance,equity);
-
-   double tickVal=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_VALUE);
-   if(tickVal<=0 || slPoints<=0) return(0.01);
-
-   double riskMoney=base*(RiskPerTradePct/100.0);
-   double lot=riskMoney/(slPoints*tickVal);
-
-   double minLot  =SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
-   double maxLot  =SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX);
-   double stepLot =SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
-
-   lot=MathFloor(lot/stepLot)*stepLot;
-   return(MathMax(minLot,MathMin(maxLot,NormalizeDouble(lot,2))));
-}
+   static double prevATR=0;
+   if(prevATR>0 && atr[0]>prevATR*2.0) // ATR doubled -> possible news
+     {
+      double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      int sl=100,tp=150;
+      double lot=CalcLot(sl);
+      if(ask>Close[1]) SendOrder(true,lot,ask,ask-sl*_Point,ask+tp*_Point,"NewsBuy");
+      else            SendOrder(false,lot,bid,bid+sl*_Point,bid-tp*_Point,"NewsSell");
+     }
+   prevATR=atr[0];
+  }
 
 //+------------------------------------------------------------------+
-//| Send market order (Buy)                                          |
+//| Trailing stop (instant)                                          |
 //+------------------------------------------------------------------+
-bool SendBuy(double lot,double price,double sl,double tp,string comment)
-{
-   MqlTradeRequest request;
-   MqlTradeResult  result;
-   ZeroMemory(request);
-   request.action   =TRADE_ACTION_DEAL;
-   request.symbol   =_Symbol;
-   request.volume   =lot;
-   request.type     =ORDER_TYPE_BUY;
-   request.price    =price;
-   request.sl       =sl;
-   request.tp       =tp;
-   request.deviation=MAX_DEVIATION;
-   request.magic    =EXPERT_MAGIC;
-   request.comment  =comment;
-   request.type_filling=FILLING_TYPE;
-   return(OrderSend(request,result));
-}
-
-//+------------------------------------------------------------------+
-//| Send market order (Sell)                                         |
-//+------------------------------------------------------------------+
-bool SendSell(double lot,double price,double sl,double tp,string comment)
-{
-   MqlTradeRequest request;
-   MqlTradeResult  result;
-   ZeroMemory(request);
-   request.action   =TRADE_ACTION_DEAL;
-   request.symbol   =_Symbol;
-   request.volume   =lot;
-   request.type     =ORDER_TYPE_SELL;
-   request.price    =price;
-   request.sl       =sl;
-   request.tp       =tp;
-   request.deviation=MAX_DEVIATION;
-   request.magic    =EXPERT_MAGIC;
-   request.comment  =comment;
-   request.type_filling=FILLING_TYPE;
-   return(OrderSend(request,result));
-}
-
-//+------------------------------------------------------------------+
-//| Modify position SL/TP                                            |
-//+------------------------------------------------------------------+
-bool ModifyPosition(ulong ticket,double newSL,double newTP)
-{
-   MqlTradeRequest request;
-   MqlTradeResult  result;
-   ZeroMemory(request);
-   request.action =TRADE_ACTION_SLTP;
-   request.position=ticket;
-   request.sl      =newSL;
-   request.tp      =newTP;
-   request.magic   =EXPERT_MAGIC;
-   return(OrderSend(request,result));
-}
+void TrailManage()
+  {
+   for(int i=PositionsTotal()-1;i>=0;i--)
+     {
+      ulong ticket=PositionGetTicket(i);
+      if(!PositionSelectByTicket(ticket)) continue;
+      double open=PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl  =PositionGetDouble(POSITION_SL);
+      double cur=PositionGetDouble(POSITION_TYPE)==POSITION_TYPE_BUY?
+                 SymbolInfoDouble(_Symbol,SYMBOL_BID):
+                 SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      if(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY)
+        {
+         if(cur-open>TrailStartPoints*_Point)
+           {
+            double newSL=NormalizeDouble(cur-TrailStepPoints*_Point,_Digits);
+            if(newSL>sl) tr.PositionModify(ticket,newSL,0);
+           }
+        }
+      else
+        {
+         if(open-cur>TrailStartPoints*_Point)
+           {
+            double newSL=NormalizeDouble(cur+TrailStepPoints*_Point,_Digits);
+            if(newSL<sl || sl==0) tr.PositionModify(ticket,newSL,0);
+           }
+        }
+     }
+  }
 
 //+------------------------------------------------------------------+
 //| Tick handler                                                     |
 //+------------------------------------------------------------------+
 void OnTick()
-{
-   double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
-   double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
-   ulong  now=GetTickCount64();
-
-   if(now-lastTickTime<1000) tickVelocity++;
-   else { tickVelocity=1; lastTickTime=now; }
-
-   ManageTrailingAndBreakeven(ask,bid);
-
+  {
+   // spread filter
+   if(SymbolInfoInteger(_Symbol,SYMBOL_SPREAD)>MaxSpreadPoints) return;
+   // limit concurrent positions
    if(PositionsTotal()>=MaxConcurrent) return;
 
-   ENUM_MARKET_REGIME regime=DetectMarketRegime();
-   if(regime==REGIME_DEAD) return;
+   // entry engines
+   TrendEntry();
+   RangeEntry();
+   BreakoutEntry();
+   LiquiditySweep();
+   NewsSpike();
 
-   double emaFast[],emaSlow[],rsi[];
-   ArraySetAsSeries(emaFast,true);
-   ArraySetAsSeries(emaSlow,true);
-   ArraySetAsSeries(rsi,true);
+   // trailing
+   TrailManage();
 
-   int hFast=iMA(_Symbol,PERIOD_M1,3,0,MODE_EMA,PRICE_CLOSE);
-   int hSlow=iMA(_Symbol,PERIOD_M1,8,0,MODE_EMA,PRICE_CLOSE);
-   int hRSI =iRSI(_Symbol,PERIOD_M1,5,PRICE_CLOSE);
-
-   CopyBuffer(hFast,0,0,2,emaFast);
-   CopyBuffer(hSlow,0,0,2,emaSlow);
-   CopyBuffer(hRSI ,0,0,2,rsi);
-
-   IndicatorRelease(hFast);
-   IndicatorRelease(hSlow);
-   IndicatorRelease(hRSI);
-
-   int sl=80;
-   int tp=120;
-   double lot=CalculateCompoundingLot(sl);
-
-   if(regime==REGIME_TREND || regime==REGIME_VOLATILE)
-   {
-      if(emaFast[0]>emaSlow[0] && emaFast[1]<=emaSlow[1] && tickVelocity>=3 && rsi[0]<75)
-         SendBuy(lot,ask,ask-sl*_Point,ask+tp*_Point,"Inst_Trend_Buy");
-      else if(emaFast[0]<emaSlow[0] && emaFast[1]>=emaSlow[1] && tickVelocity>=3 && rsi[0]>25)
-         SendSell(lot,bid,bid+sl*_Point,bid-tp*_Point,"Inst_Trend_Sell");
-   }
-   else if(regime==REGIME_RANGE)
-   {
-      if(rsi[0]<20 && ask>lastTickPrice)
-         SendBuy(lot,ask,ask-sl*_Point,ask+tp*_Point,"Inst_Rev_Buy");
-      else if(rsi[0]>80 && bid<lastTickPrice)
-         SendSell(lot,bid,bid+sl*_Point,bid-tp*_Point,"Inst_Rev_Sell");
-   }
-
-   lastTickPrice=(ask+bid)/2.0;
-}
-
+   // store mid price for sweep logic
+   double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+   double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+   LastMid=(ask+bid)/2.0;
+  }
 //+------------------------------------------------------------------+
-//| Trailing stop & breakeven management                             |
-//+------------------------------------------------------------------+
-void ManageTrailingAndBreakeven(double ask,double bid)
-{
-   for(int i=PositionsTotal()-1;i>=0;i--)
-   {
-      ulong ticket=PositionGetTicket(i);
-      if(PositionSelectByTicket(ticket))
-      {
-         double openPrice=PositionGetDouble(POSITION_PRICE_OPEN);
-         double sl        =PositionGetDouble(POSITION_SL);
-         double tp        =PositionGetDouble(POSITION_TP);
-         long   type      =PositionGetInteger(POSITION_TYPE);
-
-         if(type==POSITION_TYPE_BUY && (bid-openPrice)>35*_Point)
-         {
-            double newSL=NormalizeDouble(bid-20*_Point,_Digits);
-            if(newSL>sl) ModifyPosition(ticket,newSL,tp);
-         }
-         else if(type==POSITION_TYPE_SELL && (openPrice-ask)>35*_Point)
-         {
-            double newSL=NormalizeDouble(ask+20*_Point,_Digits);
-            if(newSL<sl || sl==0) ModifyPosition(ticket,newSL,tp);
-         }
-      }
-   }
-}
