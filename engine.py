@@ -1,98 +1,127 @@
-import os, shutil, time, re, subprocess
-from ai_brain import groq
-from mt5_utils import setup, compile_box, run_test, save_best, push_git
+import os
+import re
+import time
+import shutil
+import subprocess
+from mt5_utils import compile_ea, run_backtest
+from ai_brain import analyze_and_plan, generate_code
 
-LF = chr(10)
+# --- الإعدادات ---
+CURRENT_EA = 'GoldHFT.mq5'
+BEST_EA = 'Best_GoldHFT.mq5'
+REPORT_PATH = r'C:\MT5\report.htm'
+INI_FILE = r'C:\MT5\tester.ini'
+TARGET_PROFIT = 50000.0  # الهدف النهائي: 50,000 دولار
 
-def main():
-    setup()
-    shutil.copy("Best_GoldHFT.mq5", "GoldHFT.mq5")
-    login = os.environ.get("MT5_LOGIN", "").strip()
-    pwd = os.environ.get("MT5_PASSWORD", "").strip()
-    srv = os.environ.get("MT5_SERVER", "").strip()
-    subprocess.run(["git", "config", "--global", "user.name", "Apex Council"])
-    subprocess.run(["git", "config", "--global", "user.email", "ai@quant.local"])
-    lvls = {
-        1: ("2026.11.15", "2026.12.01", "20", "10", "Lvl1 Nov-W3 20pt"),
-        2: ("2026.11.01", "2026.12.01", "25", "25", "Lvl2 Nov 25pt"),
-        3: ("2026.10.15", "2026.12.01", "30", "40", "Lvl3 Oct-Nov 30pt"),
-        4: ("2026.10.01", "2026.12.01", "35", "60", "Lvl4 2Mo 35pt"),
-        5: ("2026.09.01", "2026.12.01", "40", "80", "Lvl5 3Mo 40pt"),
-        6: ("2026.08.01", "2026.12.01", "45", "100", "Lvl6 4Mo 45pt")
-    }
-    t0, i = time.time(), 0
-    while (time.time() - t0) < 19800:
-        i += 1
-        lvl = min(6, int(open("difficulty_level.txt").read().strip()))
-        f_dt, t_dt, sp, lat, desc = lvls[lvl]
-        bp = float(open("best_profit.txt").read().strip())
-        bs = float(open("best_score.txt").read().strip())
-        wins = int(open("wins_in_lvl.txt").read().strip())
-        print(f"=== Cycle {i} | {desc} | Best:{bp} USD ===", flush=True)
-        if not compile_box():
+def read_txt(filename, default=""):
+    if not os.path.exists(filename): return default
+    return open(filename, 'r', encoding='utf-8').read().strip()
+
+def write_txt(filename, content):
+    open(filename, 'w', encoding='utf-8').write(str(content))
+
+def push_git(commit_msg):
+    files = [CURRENT_EA, BEST_EA, 'best_profit.txt', 'best_score.txt', 'history_log.txt', 'lessons_learned.txt', 'FINAL_RESULTS_REPORT.txt']
+    existing_files = [f for f in files if os.path.exists(f)]
+    subprocess.run(['git', 'add'] + existing_files)
+    subprocess.run(['git', 'commit', '-m', commit_msg])
+    subprocess.run(['git', 'push'])
+
+def main_loop():
+    print("🚀 Starting Ultra-Aggressive Infinite Quant Institution Engine...")
+    
+    best_profit = float(read_txt('best_profit.txt', '0.0'))
+    cycle = 0
+    
+    if not os.path.exists('tester.ini'):
+        print("Error: tester.ini not found.")
+        return
+
+    while True:  # الحلقة المغلقة اللانهائية
+        cycle += 1
+        
+        # التحقق من الهدف
+        if best_profit >= TARGET_PROFIT:
+            print(f"🎉🎉 GOAL REACHED! ${best_profit} USD. Stopping the loop.")
+            push_git(f"FINAL GOAL REACHED: {best_profit} USD")
+            break # يتوقف فقط إذا وصل للهدف
+            
+        print(f"\n=== Cycle {cycle} | Best Profit: {best_profit} USD | Target: {TARGET_PROFIT} USD ===")
+        
+        # 1. الترجمة
+        compiled, compile_log = compile_ea(CURRENT_EA)
+        if not compiled:
+            print(f"⚠️ Compilation Failed. Fixing...")
+            code = read_txt(CURRENT_EA)
+            fix_prompt = f"Errors:\n{compile_log[-1500:]}\n\nCode:\n{code[:4000]}"
+            fixed_code = generate_code("Fix compilation errors. Return ONLY raw code.", "", fix_prompt)
+            if fixed_code:
+                fixed_code = re.sub(r'```mql5|```', '', fixed_code).strip()
+                write_txt(CURRENT_EA, fixed_code)
+            time.sleep(5)
             continue
-        if not os.path.exists("Best_GoldHFT.ex5"):
-            save_best(lvl, bp, 0, 0.0, 0.0, "Baseline")
-        rep, prof, tr, wr, dd = run_test(login, pwd, srv, f_dt, t_dt, sp, lat)
-        sc = prof if (tr == 0 or prof <= 0) else (prof * (wr / 100.0) * (min(tr, 1500) / 40.0)) / max(dd, 2.0)
-        print(f"REAL RESULT -> Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(sc, 2)}", flush=True)
-        log_line = f"{LF}[C{i}|L{lvl}|P:{prof}|T:{tr}|W:{wr}%|DD:{dd}%|S:{round(sc,2)}] {rep[:1500]}{LF}"
-        open("history_log.txt", "a", encoding="utf-8").write(log_line)
-        lessons = open("lessons_learned.txt", encoding="utf-8").read()[-1200:]
-        cd = open("GoldHFT.mq5", encoding="utf-8", errors="ignore").read()
-        bc = open("Best_GoldHFT.mq5", encoding="utf-8", errors="ignore").read()
-        if tr == 0:
-            plan = "0 trades! Build 5 simultaneous XAUUSD M1 entry engines compounding 1000 USC (10\$) to 150+\$ in hours at 1:3000."
-            base = bc
+            
+        # 2. تشغيل الباك تست
+        print("📊 Running Backtest on MT5...")
+        report_data = run_backtest(INI_FILE, REPORT_PATH)
+        
+        if not report_data:
+            print("❌ Backtest failed. Is MT5 running?")
+            time.sleep(10)
+            continue
+            
+        print(f"📈 Profit: {report_data['profit']} USD | Trades: {report_data['trades']} | WR: {report_data['win_rate']}% | DD: {report_data['drawdown']}%")
+        
+        # 3. تسجيل النتائج
+        log_entry = f"\n[C{cycle}|P:{report_data['profit']}|T:{report_data['trades']}|W:{report_data['win_rate']}%|DD:{report_data['drawdown']}%]"
+        with open('history_log.txt', 'a', encoding='utf-8') as f:
+            f.write(log_entry)
+            
+        # 4. تحليل النتائج
+        lessons = read_txt('lessons_learned.txt', '')
+        plan = analyze_and_plan(report_data, best_profit, lessons)
+        
+        if not plan:
+            time.sleep(10)
+            continue
+            
+        if 'LESSON:' in plan:
+            lesson_text = plan.split('LESSON:')[-1].strip()[:200]
+            with open('lessons_learned.txt', 'a', encoding='utf-8') as f:
+                f.write(lesson_text + '\n')
+                
+        # 5. تحديث البوت الأفضل
+        current_profit = report_data['profit']
+        # شرط التحديث: يجب أن يربح أكثر من السابق، وأن يكون عدد الصفقات كبيراً (بوت HFT)
+        if current_profit > best_profit and report_data['trades'] >= 50:
+            best_profit = current_profit
+            write_txt('best_profit.txt', best_profit)
+            
+            shutil.copy(CURRENT_EA, BEST_EA)
+            write_txt('FINAL_RESULTS_REPORT.txt', report_data['raw_text'])
+            
+            print(f"🏆 NEW RECORD! {best_profit} USD.")
+            push_git(f"Cycle {cycle}: New Record {best_profit} USD")
+            base_code = read_txt(CURRENT_EA)
         else:
-            st = "NEW_RECORD" if (prof > bp and sc > bs) else "FAILED"
-            sys_a = (
-                "Chief Gold Forensic Analyst. Mission: turn 1000 USC (10, 1:3000 lev) into 150+ in hours "
-                "across ALL market regimes via 5 combined entry engines and fast compounding. "
-                "Dissect flaws and design a strictly stronger evolution. End with LESSON: + 1 sentence."
-            )
-            usr_a = (
-                f"Status:{st} | Env:{desc} | Profit:{prof} (Best:bp) | Trades:{tr} | WR:{wr}% | DD:{dd}%" + LF +
-                "Lessons:" + LF + lessons + LF + "Report:" + rep[:1000]
-            )
-            an = groq(sys_a, usr_a, 0.75)
-            if not an:
-                continue
-            if "LESSON:" in an:
-                open("lessons_learned.txt", "a", encoding="utf-8").write(an.split("LESSON:")[-1].strip()[:200] + LF)
-            plan = an
-            if prof > bp and tr >= 30:
-                bp, wins = prof, wins + 1
-                open("best_profit.txt", "w").write(str(bp))
-                open("best_score.txt", "w").write(str(max(bs, sc)))
-                open("wins_in_lvl.txt", "w").write(str(wins))
-                save_best(lvl, prof, tr, wr, dd, plan[:1000])
-                print(f"NEW RECORD: {bp} USD! ({wins}/2)", flush=True)
-                base = cd
-                if wins >= 2 and lvl < 6:
-                    lvl += 1
-                    open("difficulty_level.txt", "w").write(str(lvl))
-                    open("wins_in_lvl.txt", "w").write("0")
-                    open("best_score.txt", "w").write("-999999.0")
-                    print(f"ESCALATING -> Level {lvl}!", flush=True)
+            print("📉 Failed to beat record or too few trades. Keeping best bot.")
+            base_code = read_txt(BEST_EA)
+            
+        # 6. توليد كود جديد (النسخة المطورة)
+        print("🧠 AI is generating new aggressive code...")
+        new_code = generate_code(plan, lessons, base_code)
+        
+        if new_code:
+            new_code = re.sub(r'```mql5|```', '', new_code).strip()
+            if len(new_code) > 250:
+                write_txt(CURRENT_EA, new_code)
+                print("✅ Code updated.")
             else:
-                base = bc
-        sys_m = (
-            "Master MQL5 Architect with 100% UNBOUNDED CREATIVITY. Build an institutional XAUUSD M1 EA with "
-            "5 independent entry systems (Trend, Range, Breakout, Liquidity Sweep, News Spike) + aggressive safe "
-            "compounding (1000 USC / 10 -> 150+ in hours at 1:3000 lev) + instant trailing. "
-            "Use tr.SetTypeFillingBySymbol(_Symbol) in OnInit() and IndicatorRelease(). "
-            "Keep code clean (<150 lines). Output ONLY raw MQL5 code."
-        )
-        usr_m = "LESSONS:" + LF + lessons + LF + "PLAN:" + LF + plan[:900] + LF + "CODE:" + LF + base
-        nc = re.sub(r"```mql5|```cpp|```", "", groq(sys_m, usr_m, 0.92)).strip()
-        if len(nc) > 250:
-            open("GoldHFT.mq5", "w", encoding="utf-8").write(nc)
-            print("Upgraded GoldHFT.mq5!", flush=True)
-        if i % 3 == 0:
-            push_git(f"Cycle {i} [Lvl {lvl} | Best: {bp} USD]")
-    push_git(f"6h Session Complete [Lvl {lvl} | Best: {bp} USD]")
+                print("⚠️ Code too short.")
+        else:
+            print("⚠️ AI failed to generate code.")
+            
+        time.sleep(5)
 
 if __name__ == "__main__":
-    main()
-    
+    main_loop()
