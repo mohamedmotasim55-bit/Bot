@@ -9,17 +9,12 @@ EXPERTS_DIR = r'C:\MT5\MQL5\Experts'
 
 def compile_ea(mq5_file_name):
     os.makedirs(EXPERTS_DIR, exist_ok=True)
-    
     mq5_path = os.path.join(EXPERTS_DIR, mq5_file_name)
     log_path = os.path.join(EXPERTS_DIR, mq5_file_name.replace('.mq5', '.log'))
     
-    # --- مسح السجل القديم لتسريع عملية الترجمة ---
     if os.path.exists(log_path):
-        try:
-            os.remove(log_path)
-        except Exception:
-            pass
-    # ---------------------------------------------
+        try: os.remove(log_path)
+        except Exception: pass
 
     if not os.path.exists(mq5_file_name):
         return False, "File not found"
