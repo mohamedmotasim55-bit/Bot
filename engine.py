@@ -1,15 +1,26 @@
 import os, subprocess, shutil, time, re, json, urllib.request, glob
 
-# تعريف الاتصال بهوية متصفح لتجاوز حظر التحميل (403 Forbidden)
-opener = urllib.request.build_opener()
-opener.addheaders = [('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')]
-urllib.request.install_opener(opener)
+def is_valid_exe(path):
+    return os.path.exists(path) and os.path.getsize(path) > 500000 and open(path, "rb").read(2) == b"MZ"
 
 def setup_mt5():
     if not os.path.exists(r"C:\MT5\terminal64.exe"):
-        url = "https://mql5.com"
-        urllib.request.urlretrieve(url, "mt5setup.exe")
-        subprocess.run(["mt5setup.exe", "/auto"], check=True)
+        urls = [
+            "https://terminal.free",
+            "https://mql5.com"
+        ]
+        for u in urls:
+            subprocess.run([
+                "curl.exe", "-L", "-s", "-S",
+                "-H", "Referer: https://www.metatrader5.com/",
+                "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                "-o", "mt5setup.exe", u
+            ])
+            if is_valid_exe("mt5setup.exe"):
+                break
+        if not is_valid_exe("mt5setup.exe"):
+            raise RuntimeError("Failed to download valid mt5setup.exe")
+        subprocess.run([os.path.abspath("mt5setup.exe"), "/auto"], check=True)
         files = glob.glob(r"C:\Program Files\**\terminal64.exe", recursive=True)
         mt5_dir = os.path.dirname(files[0])
         shutil.copytree(mt5_dir, r"C:\MT5", dirs_exist_ok=True)
