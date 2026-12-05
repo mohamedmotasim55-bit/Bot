@@ -63,7 +63,7 @@ def main():
         bs=float(open("best_score.txt").read().strip())
         wins=int(open("wins_in_lvl.txt").read().strip())
         dynamic_goal=round(bp*1.5,2)
-        print(f"=== Cycle {i} | {desc} | Record:{bp}\(\vert{} NextGoal:{dynamic_goal}\) ===",flush=True)
+        print(f"=== Cycle {i} | {desc} | Record:{bp} USD | NextGoal:{dynamic_goal} USD ===",flush=True)
         if not instant_compile_sandbox():
             shutil.copy("Best_GoldHFT.mq5","GoldHFT.mq5"); continue
         if not os.path.exists("Best_GoldHFT.ex5"): save_pkg(lvl,bp,0,0.0,0.0,"Baseline")
@@ -79,8 +79,8 @@ def main():
         mw=re.search(r"Profit Trades[^\(]*\(([\d\.]+)%",rep); wr=float(mw.group(1)) if mw else 0.0
         md=re.search(r"Drawdown[^\(]*\(([\d\.]+)%",rep); dd=float(md.group(1)) if md else 50.0
         score=prof if (tr==0 or prof<=0) else (prof*(wr/100.0)*(min(tr,1000)/50.0))/max(dd,3.0)
-        print(f"Profit:{prof}\$ | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(score,2)}",flush=True)
-        open("history_log.txt","a",encoding="utf-8").write(f"\n[C{i}|L{lvl}|P:{prof}\$|T:{tr}|W:{wr}%|DD:{dd}%|S:{round(score,2)}] {rep[:2000]}\n")
+        print(f"Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(score,2)}",flush=True)
+        open("history_log.txt","a",encoding="utf-8").write(f"\n[C{i}|L{lvl}|P:{prof} USD|T:{tr}|W:{wr}%|DD:{dd}%|S:{round(score,2)}] {rep[:2000]}\n")
         lessons=open("lessons_learned.txt",encoding="utf-8").read()[-1800:]
         code=open("GoldHFT.mq5",encoding="utf-8",errors="ignore").read()
         bc=open("Best_GoldHFT.mq5",encoding="utf-8",errors="ignore").read()
@@ -89,7 +89,7 @@ def main():
             base=bc
         else:
             status="NEW_RECORD" if (prof>bp and score>bs) else "FAILED_TO_BEAT_RECORD"
-            analysis=call_groq("Elite Gold Quant Autopsy & Evolution Analyst. Mission: push net profit infinitely higher from a 10 USD deposit across all market regimes by merging strategies and aggressive safe compounding. End reply with 'LESSON:' + 1 concise sentence.",f"Status:{status} | Env:{desc} | Profit:{prof}\$ (Record:{bp}\(, Goal:{dynamic_goal}\)) | Trades:{tr} | WR:{wr}% | DD:{dd}%\nPast Lessons:\n{lessons}\nReport:{rep[:1500]}\nIf FAILED, dissect exact failure cause and design stronger filters + new entry systems. If NEW_RECORD, scale compounding and merge new alpha.",0.75)
+            analysis=call_groq("Elite Gold Quant Autopsy & Evolution Analyst. Mission: push net profit infinitely higher from a 10 USD deposit across all market regimes by merging strategies and aggressive safe compounding. End reply with 'LESSON:' + 1 concise sentence.",f"Status:{status} | Env:{desc} | Profit:{prof} USD (Record:{bp} USD, Goal:{dynamic_goal} USD) | Trades:{tr} | WR:{wr}% | DD:{dd}%\nPast Lessons:\n{lessons}\nReport:{rep[:1500]}\nIf FAILED, dissect exact failure cause and design stronger filters + new entry systems. If NEW_RECORD, scale compounding and merge new alpha.",0.75)
             if "LESSON:" in analysis: open("lessons_learned.txt","a",encoding="utf-8").write(analysis.split("LESSON:")[-1].strip()[:220]+"\n")
             plan=analysis
             if prof>bp and tr>=30:
@@ -98,20 +98,20 @@ def main():
                 open("best_score.txt","w").write(str(max(bs,score)))
                 open("wins_in_lvl.txt","w").write(str(wins))
                 save_pkg(lvl,prof,tr,wr,dd,plan[:1000])
-                print(f"NEW ALL-TIME RECORD: {bp}\$! (Wins in Lvl {lvl}: {wins}/2)",flush=True)
+                print(f"NEW ALL-TIME RECORD: {bp} USD! (Wins in Lvl {lvl}: {wins}/2)",flush=True)
                 base=code
                 if wins>=2 and lvl<6:
                     lvl+=1; open("difficulty_level.txt","w").write(str(lvl)); open("wins_in_lvl.txt","w").write("0"); open("best_score.txt","w").write("-999999.0")
                     print(f"ESCALATING DIFFICULTY -> Level {lvl}!",flush=True)
             else:
-                print(f"Below record ({prof} vs bp). Reverting to Best & mutating new strategy merge...",flush=True)
+                print(f"Below record ({prof} vs {bp}). Reverting to Best & mutating new strategy merge...",flush=True)
                 base=bc
         nc=call_groq("Master MQL5 Architect with 100% UNBOUNDED CREATIVITY. Invent, merge, and mutate multi-regime strategies (Trend, Chop, News Spikes, Order Flow) to shatter the profit record from a 10 USD deposit. Output ONLY raw valid MQL5 code (#property strict) with IndicatorRelease(). NO markdown.",f"LESSONS:\n{lessons}\nAUTOPSY & UPGRADE PLAN:\n{plan}\nBASE CODE:\n{base}",0.92)
         nc=re.sub(r"```mql5|```cpp|```","",nc).strip()
         if len(nc)>250: open("GoldHFT.mq5","w",encoding="utf-8").write(nc); print("Deployed evolved GoldHFT.mq5!",flush=True)
-        if i%4==0: push_git(f"Cycle {i} [Lvl {lvl} | Record: {bp}$]")
+        if i%4==0: push_git(f"Cycle {i} [Lvl {lvl} | Record: {bp} USD]")
         time.sleep(3)
-    push_git(f"Session Complete [Lvl {lvl} | Record: {bp}$]")
+    push_git(f"Session Complete [Lvl {lvl} | Record: {bp} USD]")
 
 if __name__=="__main__": main()
-        
+    
