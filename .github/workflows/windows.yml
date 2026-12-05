@@ -7,7 +7,6 @@ on:
     - cron: '0 */6 * * *' 
   workflow_dispatch: 
 
-# منع تشغيل أكثر من نسخة في نفس الوقت لتوفير دقائق السيرفر
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -25,7 +24,6 @@ jobs:
       with:
         python-version: '3.10'
 
-    # حفظ بيانات MT5 لعدم تحميلها من جديد في كل مرة (يسرع الباك تست جداً)
     - name: Cache MT5 History Data
       uses: actions/cache@v4
       with:
@@ -36,39 +34,24 @@ jobs:
 
     - name: Install MT5 and Copy
       run: |
-        # 1. إنشاء مجلد الهدف
         $targetDir = "C:\MT5"
         New-Item -ItemType Directory -Force -Path $targetDir
         New-Item -ItemType Directory -Force -Path "$targetDir\MQL5\Experts"
         
-        # 2. تثبيت MT5
-        Write-Host "Installing MT5..."
         Start-Process -FilePath ".\mt5setup.exe" -ArgumentList "/auto" -Wait
         
-        # 3. البحث عن مكان التثبيت ونسخه
-        Write-Host "Searching for MT5 files..."
         if (Test-Path "C:\Program Files\MetaTrader 5\terminal64.exe") {
-            Write-Host "Found in Program Files. Copying..."
             Copy-Item -Path "C:\Program Files\MetaTrader 5\*" -Destination $targetDir -Recurse -Force
         } else {
-            Write-Host "Searching C: drive..."
             $terminalFile = Get-ChildItem -Path C:\ -Filter "terminal64.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($terminalFile) {
                 $foundDir = Split-Path $terminalFile.FullName -Parent
-                Write-Host "Found at: $foundDir. Copying..."
                 Copy-Item -Path "$foundDir\*" -Destination $targetDir -Recurse -Force
             } else {
-                Write-Error "FATAL ERROR: MT5 was not installed anywhere on the system."
+                Write-Error "FATAL ERROR: MT5 was not installed anywhere."
                 exit 1
             }
         }
-        
-        # 4. التأكد من وجود الملفات
-        if (-not (Test-Path "$targetDir\terminal64.exe")) {
-            Write-Error "terminal64.exe is still missing from C:\MT5!"
-            exit 1
-        }
-        Write-Host "MT5 successfully installed and moved to C:\MT5"
       shell: powershell
 
     - name: Install Python Dependencies
@@ -76,7 +59,7 @@ jobs:
         python -m pip install --upgrade pip
         pip install MetaTrader5 requests
 
-    - name: Run 6-Hour Quant Institution Loop
+    - name: Run Quant Loop
       env:
         PYTHONIOENCODING: utf-8 
         GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
