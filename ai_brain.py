@@ -4,10 +4,10 @@ import time
 import urllib.request
 import urllib.error
 
+# النموذج المحدث بناءً على رسالة الخطأ السابقة
 MODEL = 'gemini-3.5-flash-lite'
 
 def gemini_request(system_prompt, user_prompt, temperature=0.7):
-    """يرسل طلب إلى Google Gemini API ويعيد الرد"""
     api_key = os.environ.get('GEMINI_KEY', '').strip()
     if not api_key:
         print("Error: GEMINI_KEY environment variable not set.")
@@ -42,7 +42,6 @@ def gemini_request(system_prompt, user_prompt, temperature=0.7):
         return ""
 
 def analyze_and_plan(report_data, best_profit, lessons):
-    """يحلل النتائج ويضع خطة عدوانية"""
     sys_prompt = (
         "You are an Elite Ultra-Aggressive Quant Analyst. "
         "Your ONLY goal is to grow a FIXED $10 account to $50,000 using XAUUSD (Gold). "
@@ -68,14 +67,16 @@ def analyze_and_plan(report_data, best_profit, lessons):
     return gemini_request(sys_prompt, user_prompt, 0.7)
 
 def generate_code(plan, lessons, base_code):
-    """يولد كود MQL5 عدواني"""
+    # تم تعديل الـ Prompt لإجبار البوت على أن يكون سريعاً جداً في الباك تست
     sys_prompt = (
         "Master MQL5 Architect. 100% FREEDOM. "
         "Build a MASSIVE ultra-aggressive XAUUSD HFT bot. "
         "Constraints: Fixed $10 balance, 1:3000 leverage. "
         "Calculate lot sizes dynamically to compound from 0.01 lots up to massive sizes. "
         "Use Martingale, Grid, or Tick Scalping. Target 500 trades/day. "
-        "Output ONLY raw MQL5 code, NO markdown, no explanations."
+        "CRITICAL FOR SPEED: Do NOT use Print(), Comment(), or ObjectCreate() inside OnTick. "
+        "Initialize all indicator handles ONLY inside OnInit(). Do NOT call iCustom() or CopyBuffer() inside OnTick unless absolutely necessary. "
+        "The backtest must run at maximum speed. Output ONLY raw MQL5 code, NO markdown."
     )
     user_prompt = f"""
     LESSONS:
