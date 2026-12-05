@@ -4,7 +4,7 @@ import time
 import urllib.request
 import urllib.error
 
-MODEL = 'gemini-2.5-flash'
+MODEL = 'gemini-3.5-flash-lite'
 
 def gemini_request(system_prompt, user_prompt, temperature=0.7):
     """يرسل طلب إلى Google Gemini API ويعيد الرد"""
