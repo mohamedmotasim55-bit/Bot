@@ -28,13 +28,13 @@ def push_git(commit_msg):
     subprocess.run(['git', 'push'])
 
 def main_loop():
-    print("🚀 Starting Ultra-Aggressive Infinite Quant Institution Engine...")
+    print("[START] Starting Ultra-Aggressive Infinite Quant Institution Engine...")
     
     best_profit = float(read_txt('best_profit.txt', '0.0'))
     cycle = 0
     
     if not os.path.exists('tester.ini'):
-        print("Error: tester.ini not found.")
+        print("[ERROR] tester.ini not found.")
         return
 
     while True:  # الحلقة المغلقة اللانهائية
@@ -42,7 +42,7 @@ def main_loop():
         
         # التحقق من الهدف
         if best_profit >= TARGET_PROFIT:
-            print(f"🎉🎉 GOAL REACHED! ${best_profit} USD. Stopping the loop.")
+            print(f"[GOAL REACHED] ${best_profit} USD. Stopping the loop.")
             push_git(f"FINAL GOAL REACHED: {best_profit} USD")
             break # يتوقف فقط إذا وصل للهدف
             
@@ -51,7 +51,7 @@ def main_loop():
         # 1. الترجمة
         compiled, compile_log = compile_ea(CURRENT_EA)
         if not compiled:
-            print(f"⚠️ Compilation Failed. Fixing...")
+            print(f"[WARN] Compilation Failed. Fixing...")
             code = read_txt(CURRENT_EA)
             fix_prompt = f"Errors:\n{compile_log[-1500:]}\n\nCode:\n{code[:4000]}"
             fixed_code = generate_code("Fix compilation errors. Return ONLY raw code.", "", fix_prompt)
@@ -62,15 +62,15 @@ def main_loop():
             continue
             
         # 2. تشغيل الباك تست
-        print("📊 Running Backtest on MT5...")
+        print("[INFO] Running Backtest on MT5...")
         report_data = run_backtest(INI_FILE, REPORT_PATH)
         
         if not report_data:
-            print("❌ Backtest failed. Is MT5 running?")
+            print("[ERROR] Backtest failed. Is MT5 running?")
             time.sleep(10)
             continue
             
-        print(f"📈 Profit: {report_data['profit']} USD | Trades: {report_data['trades']} | WR: {report_data['win_rate']}% | DD: {report_data['drawdown']}%")
+        print(f"[DATA] Profit: {report_data['profit']} USD | Trades: {report_data['trades']} | WR: {report_data['win_rate']}% | DD: {report_data['drawdown']}%")
         
         # 3. تسجيل النتائج
         log_entry = f"\n[C{cycle}|P:{report_data['profit']}|T:{report_data['trades']}|W:{report_data['win_rate']}%|DD:{report_data['drawdown']}%]"
@@ -92,7 +92,6 @@ def main_loop():
                 
         # 5. تحديث البوت الأفضل
         current_profit = report_data['profit']
-        # شرط التحديث: يجب أن يربح أكثر من السابق، وأن يكون عدد الصفقات كبيراً (بوت HFT)
         if current_profit > best_profit and report_data['trades'] >= 50:
             best_profit = current_profit
             write_txt('best_profit.txt', best_profit)
@@ -100,26 +99,26 @@ def main_loop():
             shutil.copy(CURRENT_EA, BEST_EA)
             write_txt('FINAL_RESULTS_REPORT.txt', report_data['raw_text'])
             
-            print(f"🏆 NEW RECORD! {best_profit} USD.")
+            print(f"[NEW RECORD] {best_profit} USD.")
             push_git(f"Cycle {cycle}: New Record {best_profit} USD")
             base_code = read_txt(CURRENT_EA)
         else:
-            print("📉 Failed to beat record or too few trades. Keeping best bot.")
+            print("[INFO] Failed to beat record or too few trades. Keeping best bot.")
             base_code = read_txt(BEST_EA)
             
-        # 6. توليد كود جديد (النسخة المطورة)
-        print("🧠 AI is generating new aggressive code...")
+        # 6. توليد كود جديد
+        print("[AI] Generating new aggressive code...")
         new_code = generate_code(plan, lessons, base_code)
         
         if new_code:
             new_code = re.sub(r'```mql5|```', '', new_code).strip()
             if len(new_code) > 250:
                 write_txt(CURRENT_EA, new_code)
-                print("✅ Code updated.")
+                print("[SUCCESS] Code updated.")
             else:
-                print("⚠️ Code too short.")
+                print("[WARN] Code too short.")
         else:
-            print("⚠️ AI failed to generate code.")
+            print("[WARN] AI failed to generate code.")
             
         time.sleep(5)
 
