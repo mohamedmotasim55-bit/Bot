@@ -47,13 +47,13 @@ def read_auto(p):
 
 def compile_box():
     mq, lg = os.path.join(EXP,"GoldHFT.mq5"), os.path.join(EXP,"GoldHFT.log")
-    for a in range(3):
+    for a in range(2):
         shutil.copy("GoldHFT.mq5", mq)
         subprocess.run([META, "/compile:"+mq, "/log"])
         lt = read_auto(lg)
         if "0 errors" in lt: return True
         cd = open("GoldHFT.mq5",encoding="utf-8",errors="ignore").read()
-        fx = re.sub(r"```mql5|```cpp|```","",groq("Fix MQL5 errors. Return ONLY raw code.","Errors:"+LF+lt[-1200:]+LF+"Code:"+LF+cd,0.2)).strip()
+        fx = re.sub(r"```mql5|```cpp|```","",groq("Fix MQL5 errors. Return ONLY raw valid MQL5 code.","Errors:"+LF+lt[-1000:]+LF+"Code:"+LF+cd,0.2)).strip()
         if len(fx)>250: open("GoldHFT.mq5","w",encoding="utf-8").write(fx)
     open("GoldHFT.mq5","w",encoding="utf-8").write(BASE_MQ5)
     shutil.copy("GoldHFT.mq5", mq)
@@ -64,7 +64,7 @@ def save_best(lvl, prof, tr, wr, dd, notes):
     shutil.copy("GoldHFT.mq5", "Best_GoldHFT.mq5")
     ex5 = os.path.join(EXP,"GoldHFT.ex5")
     if os.path.exists(ex5): shutil.copy(ex5, "Best_GoldHFT.ex5")
-    open("BOT_DETAILS.txt","w",encoding="utf-8").write(f"Level:{lvl} | Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}%"+LF+notes+LF)
+    open("BOT_DETAILS.txt","w",encoding="utf-8").write(f"Level:{lvl} | Deposit:10 USD (1000 USC) | Lev:1:3000 | Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}%"+LF+notes+LF)
 
 def push_git(m):
     fs = [f for f in ["GoldHFT.mq5","Best_GoldHFT.mq5","Best_GoldHFT.ex5","difficulty_level.txt","best_profit.txt","best_score.txt","wins_in_lvl.txt","history_log.txt","BOT_DETAILS.txt","lessons_learned.txt"] if os.path.exists(f)]
@@ -88,7 +88,7 @@ def main():
         if not os.path.exists("Best_GoldHFT.ex5"): save_best(lvl, bp, 0, 0.0, 0.0, "Baseline")
         rp = r"C:\MT5\report.htm"
         if os.path.exists(rp): os.remove(rp)
-        lines = ["[Common]",f"Login={login}",f"Password={pwd}",f"Server={srv}","ProxyEnable=0","[Tester]","Expert=GoldHFT.ex5","Symbol=XAUUSD","Period=M1","Model=1","Optimization=0",f"FromDate={f_dt}",f"ToDate={t_dt}","Deposit=10","Currency=USD","Leverage=2000",f"Spread={sp}",f"ExecutionMode={lat}","Report=report.htm","ReplaceReport=1","ShutdownTerminal=1"]
+        lines = ["[Common]",f"Login={login}",f"Password={pwd}",f"Server={srv}","ProxyEnable=0","[Tester]","Expert=GoldHFT.ex5","Symbol=XAUUSD","Period=M1","Model=1","Optimization=0",f"FromDate={f_dt}",f"ToDate={t_dt}","Deposit=1000","Currency=USD","Leverage=3000",f"Spread={sp}",f"ExecutionMode={lat}","Report=report.htm","ReplaceReport=1","ShutdownTerminal=1"]
         ini_p = r"C:\MT5\tester.ini"
         open(ini_p,"w",encoding="utf-16").write(CRLF.join(lines)+CRLF)
         try: subprocess.run([MT5,"/portable","/config:"+ini_p], timeout=120)
@@ -96,17 +96,18 @@ def main():
         rep = re.sub(r"\s+"," ",re.sub(r"<[^>]+>"," ",read_auto(rp)))
         mp, mt = re.search(r"Total Net Profit\s*([-\d\.,]+)",rep), re.search(r"Total Trades\s*(\d+)",rep)
         mw, md = re.search(r"Profit Trades[^\(]*\(([\d\.]+)%",rep), re.search(r"Drawdown[^\(]*\(([\d\.]+)%",rep)
-        prof = float(mp.group(1).replace(",","")) if mp else 0.0
+        raw_p = float(mp.group(1).replace(",","")) if mp else 0.0
+        prof = round(raw_p / 100.0, 2)
         tr, wr, dd = (int(mt.group(1)) if mt else 0), (float(mw.group(1)) if mw else 0.0), (float(md.group(1)) if md else 50.0)
         sc = prof if (tr==0 or prof<=0) else (prof*(wr/100.0)*(min(tr,1000)/50.0))/max(dd,3.0)
-        print(f"REAL RESULT -> Profit:{prof} USD | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(sc,2)}", flush=True)
+        print(f"REAL RESULT -> Profit:{prof} USD (10 USD Cent Eq) | Trades:{tr} | WR:{wr}% | DD:{dd}% | Score:{round(sc,2)}", flush=True)
         open("history_log.txt","a",encoding="utf-8").write(f"{LF}[C{i}|L{lvl}|P:{prof}|T:{tr}|W:{wr}%|DD:{dd}%|S:{round(sc,2)}] {rep[:1500]}{LF}")
         lessons, cd, bc = open("lessons_learned.txt",encoding="utf-8").read()[-1200:], open("GoldHFT.mq5",encoding="utf-8",errors="ignore").read(), open("Best_GoldHFT.mq5",encoding="utf-8",errors="ignore").read()
         if tr == 0:
-            plan, base = "0 trades! Always call tr.SetTypeFillingBySymbol(_Symbol) in OnInit(). Build 4 fast XAUUSD M1 entry engines compounding from 10 USD.", bc
+            plan, base = "0 trades! Build 4 fast XAUUSD M1 entry engines compounding from 1000 USC (10 USD) at 1:3000 leverage.", bc
         else:
             st = "NEW_RECORD" if (prof>bp and sc>bs) else "FAILED"
-            an = groq("Elite Gold Quant Analyst. Push net profit infinitely higher from 10 USD. End with LESSON: + 1 sentence.", f"Status:{st} | Env:{desc} | Profit:{prof} USD (Best:{bp}) | Trades:{tr} | WR:{wr}% | DD:{dd}%{LF}Lessons:{LF}{lessons}{LF}Report:{rep[:1000]}", 0.75)
+            an = groq("Elite Gold Quant Analyst. Deposit is 1000 USC (10 USD Cent account, 1:3000 leverage). Push net profit infinitely higher. End with LESSON: + 1 sentence.", f"Status:{st} | Env:{desc} | Profit:{prof} USD (Best:{bp}) | Trades:{tr} | WR:{wr}% | DD:{dd}%{LF}Lessons:{LF}{lessons}{LF}Report:{rep[:1000]}", 0.75)
             if not an: continue
             if "LESSON:" in an: open("lessons_learned.txt","a",encoding="utf-8").write(an.split("LESSON:")[-1].strip()[:200]+LF)
             plan = an
@@ -119,13 +120,11 @@ def main():
                     lvl += 1; open("difficulty_level.txt","w").write(str(lvl)); open("wins_in_lvl.txt","w").write("0"); open("best_score.txt","w").write("-999999.0")
                     print(f"ESCALATING -> Level {lvl}!", flush=True)
             else: base = bc
-        time.sleep(15)
-        nc = re.sub(r"```mql5|```cpp|```","",groq("Master MQL5 Architect. 100% FREEDOM to invent multi-regime Gold strategies compounding from 10 USD. Always use tr.SetTypeFillingBySymbol(_Symbol) in OnInit() and IndicatorRelease(). Keep code concise (<140 lines). Output ONLY raw MQL5 code.", f"LESSONS:{LF}{lessons}{LF}PLAN:{LF}{plan[:900]}{LF}CODE:{LF}{base}", 0.9)).strip()
+        nc = re.sub(r"```mql5|```cpp|```","",groq("Master MQL5 Architect. 100% FREEDOM to invent multi-regime Gold strategies compounding from 1000 USC (10 USD, 1:3000 lev). Always use tr.SetTypeFillingBySymbol(_Symbol) in OnInit() and IndicatorRelease(). Keep code concise (<130 lines). Output ONLY raw MQL5 code.", f"LESSONS:{LF}{lessons}{LF}PLAN:{LF}{plan[:900]}{LF}CODE:{LF}{base}", 0.9)).strip()
         if len(nc)>250: open("GoldHFT.mq5","w",encoding="utf-8").write(nc); print("Upgraded GoldHFT.mq5!", flush=True)
         if i%3==0: push_git(f"Cycle {i} [Lvl {lvl} | Best: {bp} USD]")
-        time.sleep(15)
     push_git(f"6h Session Complete [Lvl {lvl} | Best: {bp} USD]")
 
 if __name__ == "__main__":
     main()
-        
+    
