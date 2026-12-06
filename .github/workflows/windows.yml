@@ -18,15 +18,13 @@ jobs:
 
       - name: Enable RDP & Keep Alive
         run: |
-          net user admin2 StrongPass@2026 /add
-          net localgroup administrators admin2 /add
-          net localgroup "Remote Desktop Users" admin2 /add
+          $pass = ConvertTo-SecureString "Pass@202699" -AsPlainText -Force
+          New-LocalUser -Name "admin2" -Password $pass -FullName "Admin2" -PasswordNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member "admin2"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "admin2"
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
           $ip = & "C:\Program Files\Tailscale\tailscale.exe" ip -4
-          Write-Host "=========================================="
-          Write-Host "SERVER IS READY! Tailscale IP: $ip"
-          Write-Host "User: admin2 | Pass: StrongPass@2026"
-          Write-Host "=========================================="
+          Write-Host "SERVER IS READY! IP: $ip | User: .\admin2 | Pass: Pass@202699"
           Start-Sleep -Seconds 21000
           
