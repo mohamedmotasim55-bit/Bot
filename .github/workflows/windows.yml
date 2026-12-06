@@ -25,6 +25,6 @@ jobs:
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
           $ip = & "C:\Program Files\Tailscale\tailscale.exe" ip -4
-          Write-Host "SERVER IS READY! IP: $ip | User: .\admin2 | Pass: Pass@202699"
+          Write-Host "SERVER IS READY! IP: $ip | User: admin2 | Pass: Pass@202699"
           Start-Sleep -Seconds 21000
           
