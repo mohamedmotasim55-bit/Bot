@@ -6,19 +6,24 @@ on:
 jobs:
   rdp:
     runs-on: windows-latest
-    timeout-minutes: 360 # الحد الأقصى المسموح به في GitHub هو 6 ساعات
+    timeout-minutes: 350
 
     steps:
       - name: Install & Connect Tailscale on Windows
         env:
-          TS_KEY: ${{ secrets.TAILSCALE_AUTHKEY || secrets.TS_AUTHKEY }}
+          TS_KEY: ${{ secrets.TAILSCALE_AUTHKEY }}
         run: |
           choco install tailscale -y
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TS_KEY" --unattended
 
       - name: Create User, Enable RDP & Show Info
         run: |
-          # إنشاء مستخدم بكلمة مرور بسيطة وتجاوز قيود التعقيد
+          # تعطيل سياسة تعقيد كلمة المرور مؤقتاً لضمان قبولها
+          secedit /export /cfg C:\secpol.cfg
+          (Get-Content C:\secpol.cfg).replace("PasswordComplexity = 1", "PasswordComplexity = 0") | Set-Content C:\secpol.cfg
+          secedit /configure /db secedit.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
+
+          # إنشاء المستخدم بكلمة مرور بسيطة (123456) وإضافته للمجموعات
           net user admin2 123456 /add
           net localgroup administrators admin2 /add
           net localgroup "Remote Desktop Users" admin2 /add
@@ -27,11 +32,10 @@ jobs:
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
           
-          # الانتظار قليلاً للحصول على الآي بي من Tailscale
+          # الحصول على عنوان IP من Tailscale
           Start-Sleep -Seconds 5
           $ip = & "C:\Program Files\Tailscale\tailscale.exe" ip -4
           
-          # طباعة البيانات في الـ Logs
           Write-Host "===================================================="
           Write-Host "SERVER IS READY!"
           Write-Host "IP Address: $ip"
@@ -39,7 +43,5 @@ jobs:
           Write-Host "Password: 123456"
           Write-Host "===================================================="
 
-      - name: Keep Alive (6 Hours)
-        run: |
-          # إبقاء السيرفر يعمل لمدة 6 ساعات (21600 ثانية)
-          Start-Sleep -Seconds 21600
+      - name: Keep Alive
+        run: Start-Sleep -Seconds 21000
